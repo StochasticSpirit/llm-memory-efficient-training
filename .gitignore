@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+runs/
+data/
+*.pickle
+*.pt.trace.json
+.DS_Store
+.env
