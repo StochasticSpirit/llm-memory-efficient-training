@@ -1,3 +1,5 @@
+''' Verify data-loading pipeline against N_TOKENS and SEQ_LEN'''
+
 import json
 from itertools import islice
 
@@ -10,8 +12,6 @@ from membudget.data import batches, load_blocks, read_meta
 SEQ_LEN = 16
 N_TOKENS = 10 * SEQ_LEN + 5
 
-''' Verify data-loading pipeline against N_TOKENS and SEQ_LEN'''
-
 @pytest.fixture
 def stream(tmp_path):
     path = tmp_path / "stream.npy"
@@ -23,7 +23,7 @@ def stream(tmp_path):
 def take(it, n):
     return list(islice(it, n))
 
-# Slice 165 tokens into (10, 16) and drop 5-token remainedr
+# Slice 165 tokens into (10, 16) and drop 5-token remainder
 def test_load_blocks_shape_and_drop(stream):
     blocks = load_blocks(stream, SEQ_LEN)
     assert blocks.shape == (10, SEQ_LEN)
