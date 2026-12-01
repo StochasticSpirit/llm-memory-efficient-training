@@ -127,3 +127,43 @@ def test_uncommitted_code_is_refused(tmp_path, monkeypatch):
     for dirty, code in ((True, 1), (None, 1), (False, 0)):
         monkeypatch.setattr(rs, "git_state", lambda: {"git_dirty": dirty})
         assert rs.main([str(path), "--out", str(tmp_path)]) == code
+
+
+def test_run_list_with_repeats(tmp_path):
+    sweep = yaml.safe_load((ROOT / "configs" / "m3_parity.yaml").read_text())
+    points = rs.expand(sweep)
+    assert len(points) == len({p["name"] for p in points}) == 18
+    assert [p["name"] for p in points[:7]] == ["baseline_r1", "T1_r1", "T2_r1", "T1T2_r1", "TF32_r1", "eager_r1", "baseline_r2"]
+    cmd = rs.command(sweep, points[3], tmp_path)
+    for part in ("max_steps=40", "measure_from=10", 'precision="bf16-autocast"', "grad_ckpt=true", "run_name=T1T2_r1"):
+        assert part in cmd
+    from membudget.train import load_config
+
+    cfg = load_config(ROOT / sweep["base"], [c for c in cmd[cmd.index("--config") + 2:]])
+    assert (cfg["precision"], cfg["grad_ckpt"], cfg["max_steps"]) == ("bf16-autocast", True, 40)
+
+
+def test_oom_in_a_run_list_does_not_skip_other_runs(tmp_path):
+    sweep = {"name": "t", "base": "b.yaml", "repeats": 2, "runs": [{"name": "a"}, {"name": "b"}]}
+    rows, _ = rs.run_sweep(sweep, tmp_path, 9, run_one=fake({"a_r1": "oom"}, []))
+    assert [r["status"] for r in rows] == ["oom", "ok", "ok", "ok"]
+
+
+def test_oom_of_one_technique_does_not_skip_another_with_the_same_model(tmp_path):
+    same = {"model_name": "q/A", "seq_len": 8, "micro_batch": 4}
+    sweep = {"name": "t", "base": "b.yaml", "runs": [{"name": "T1", **same}, {"name": "T2", **same, "grad_ckpt": True}]}
+    rows, _ = rs.run_sweep(sweep, tmp_path, 9, run_one=fake({"T1_r1": "oom"}, []))
+    assert [r["status"] for r in rows] == ["oom", "ok"]
+    assert not any(part.startswith("line=") for part in rs.command(sweep, rs.expand(sweep)[0], tmp_path))
+
+
+def test_memory_run_list():
+    sweep = yaml.safe_load((ROOT / "configs" / "m3_memory.yaml").read_text())
+    points = rs.expand(sweep)
+    assert len(points) == len({p["name"] for p in points}) == 18
+    for p in points:
+        model, seq, batch, technique, _ = p["name"].split("_")
+        assert p["model_name"].endswith(model)
+        assert (f"s{p['seq_len']}", f"b{p['micro_batch']}") == (seq, batch)
+        assert (p.get("precision") == "bf16-autocast") == ("T1" in technique)
+        assert bool(p.get("grad_ckpt")) == ("T2" in technique)

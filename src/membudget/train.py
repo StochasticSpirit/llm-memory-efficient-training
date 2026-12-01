@@ -43,11 +43,13 @@ DEFAULTS = {
     "grad_ckpt": False,
     "grad_accum": 1,
     "optimizer": "adamw",
+    "allow_tf32": False,
     "lora_rank": 0,
     "parallel": "none",
 }
 AT_LEAST_ONE = ("max_steps", "seq_len", "micro_batch")
-NOT_YET = {"precision": "fp32", "grad_ckpt": False, "grad_accum": 1, "optimizer": "adamw", "lora_rank": 0, "parallel": "none"}
+PRECISIONS = ("fp32", "bf16-autocast")
+NOT_YET = {"grad_accum": 1, "optimizer": "adamw", "lora_rank": 0, "parallel": "none"}
 
 
 def check_value(key, value):
@@ -63,6 +65,8 @@ def check_value(key, value):
             pass
     if type(value) is not type(default):
         raise TypeError(f"{key}={value!r} must be {type(default).__name__}")
+    if key == "precision" and value not in PRECISIONS:
+        raise ValueError(f"precision={value} must be one of {PRECISIONS}")
     if key in AT_LEAST_ONE and value < 1:
         raise ValueError(f"{key}={value} must be at least 1")
     return value
@@ -150,6 +154,8 @@ class Run:
         random.seed(cfg["seed"])
         np.random.seed(cfg["seed"])
         torch.manual_seed(cfg["seed"])
+        torch.set_float32_matmul_precision("high" if cfg["allow_tf32"] else "highest")
+        summary["math_mode"] = "bf16" if cfg["precision"] != "fp32" else "tf32" if cfg["allow_tf32"] else "fp32"
 
         model_config = build_model_config(cfg)
         shape = mm.shape_from_config(model_config)
@@ -157,12 +163,15 @@ class Run:
         summary["device"] = info["device_name"]
         summary["git_commit"], summary["git_dirty"] = info["git_commit"], info["git_dirty"]
         tokens = cfg["micro_batch"] * cfg["seq_len"] if summary["prediction_has_activations"] else 0
-        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, self.device.type == "cuda")
+        cuda, ckpt = self.device.type == "cuda", cfg["grad_ckpt"]
+        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt)
+        summary["prediction_validated"] = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt)
         summary["prediction_bytes"] = prediction.as_dict()
         summary["flops_per_token"] = flops_per_token(
             shape.n_params, shape.n_layers, shape.n_heads, shape.head_dim, cfg["seq_len"]
         )
-        summary["peak_tflops"] = env.lookup_peak_tflops(info["device_name"], "fp32")
+        summary["peak_tflops"] = env.lookup_peak_tflops(info["device_name"], summary["math_mode"])
+        summary["peak_tflops_source"] = env.peak_source(summary["peak_tflops"])
 
         self.phase = "data"
         blocks = load_blocks(cfg["data_path"], cfg["seq_len"])
@@ -177,6 +186,8 @@ class Run:
         if summary["n_params_loaded"] != shape.n_params:
             raise ValueError(f"loaded {summary['n_params_loaded']} parameters, predicted {shape.n_params}")
         self.model = model.to(self.device).train()
+        if cfg["grad_ckpt"]:
+            self.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         summary["model_revision"] = env.model_revision(cfg["model_name"])
         summary["mem_after_load"] = memory_stats(self.device)
 
@@ -185,6 +196,10 @@ class Run:
             self.model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"], fused=True
         )
 
+    def autocast(self):
+        on = self.cfg["precision"] == "bf16-autocast"
+        return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=on)
+
     def train_step(self, x):
         phase_mem, phase_time, profiled = {}, {}, self.cfg["profile"]
         reset_peak(self.device)
@@ -192,7 +207,8 @@ class Run:
             for self.phase in PHASES:
                 with Timer(self.device) if profiled else nullcontext() as phase_timer, phase_range(profiled, self.phase):
                     if self.phase == "forward":
-                        loss = self.model(input_ids=x, labels=x, use_cache=False).loss
+                        with self.autocast():
+                            loss = self.model(input_ids=x, labels=x, use_cache=False).loss
                     elif self.phase == "backward":
                         loss.backward()
                     elif self.phase == "clip":
@@ -245,6 +261,8 @@ class Run:
         speed = summary["measured"].get("tokens_per_s_median")
         if speed and summary.get("peak_tflops"):
             summary["mfu"] = summary["flops_per_token"] * speed / (summary["peak_tflops"] * 1e12)
+            fpt, recomputed = summary["flops_per_token"], 2 * summary["shape"]["n_params"] * self.cfg["grad_ckpt"]
+            summary["hfu"] = summary["mfu"] * ((fpt + recomputed) / fpt)
         (self.out / "summary.json").write_text(json.dumps(summary, indent=2))
 
     def execute(self):

@@ -24,5 +24,5 @@ def test_prediction_against_gpu(run):
     s, p = load(run)
     assert s["mem_after_load"]["allocated"] == pytest.approx(p.after_load, rel=0.001)
     if s["status"] == "ok":
-        assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.005)
+        assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.0005)
         assert s["mem_after_first_step"]["allocated"] == pytest.approx(p.between_steps, rel=0.001)

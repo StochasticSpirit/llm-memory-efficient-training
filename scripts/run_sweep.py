@@ -17,18 +17,24 @@ COLUMNS = ("name", "model_name", "seq_len", "micro_batch", "status", "phase", "s
 
 def expand(sweep):
     points = []
-    for grid in sweep["grids"]:
+    for grid in sweep.get("grids", []):
         for values in itertools.product(*grid.values()):
             point = dict(zip(grid, values))
             model = point["model_name"].split("/")[-1]
             point["name"] = f"{model}_s{point['seq_len']}_b{point['micro_batch']}"
+            point["line"] = (point["model_name"], point["seq_len"])
             points.append(point)
-    return sorted(points, key=lambda p: p["micro_batch"])
+    points.sort(key=lambda p: p["micro_batch"])
+    for repeat in range(1, sweep.get("repeats", 1) + 1):
+        for run in sweep.get("runs", []):
+            points.append({**sweep.get("common", {}), **run, "name": f"{run['name']}_r{repeat}",
+                           "line": f"{run['name']}_r{repeat}"})
+    return points
 
 
 def command(sweep, point, out_dir):
     cmd = [sys.executable, "-m", "membudget.train", "--config", sweep["base"]]
-    cmd += [f"{k}={v}" for k, v in point.items() if k != "name"]
+    cmd += [f"{k}={json.dumps(v)}" for k, v in point.items() if k not in ("name", "line")]
     return cmd + [f"run_name={point['name']}", f"out_dir={out_dir}"]
 
 
@@ -71,7 +77,7 @@ def run_sweep(sweep, out_dir, max_minutes, max_point_minutes=20, run_one=run_poi
     out_dir.mkdir(parents=True, exist_ok=True)
     start, rows, oom, failures = time.monotonic(), [], set(), 0
     for point in expand(sweep):
-        line = (point["model_name"], point["seq_len"])
+        line = point["line"]
         done = None if line in oom else finished(out_dir / point["name"])
         if line in oom:
             summary = {"status": "skipped_after_oom"}

@@ -59,7 +59,7 @@ def test_value_types():
         train.load_config(None, ["micro_batch"])
 
 
-@pytest.mark.parametrize("change", [{"precision": "bf16-autocast"}, {"grad_ckpt": True}, {"grad_accum": 2},
+@pytest.mark.parametrize("change", [{"grad_accum": 2},
                                     {"optimizer": "adamw8bit"}, {"lora_rank": 8}, {"parallel": "ddp"}])
 def test_techniques_are_not_implemented_yet(tiny_cfg, change):
     with pytest.raises(NotImplementedError):
@@ -257,5 +257,115 @@ def test_git_state_outside_a_repo(tmp_path):
 
 def test_peak_tflops_lookup():
     assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "fp32") == 120.0
-    assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "bf16") is None
+    assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "bf16") == 480.0
     assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", "fp32") is None
+
+
+def test_the_derived_peak_is_labelled(tiny_cfg, monkeypatch):
+    assert [env.peak_source(p) for p in (120.0, 480.0, None)] == ["datasheet", "derived", None]
+    peaks = {"fp32": 120.0, "bf16": 480.0}
+    monkeypatch.setattr(env, "lookup_peak_tflops", lambda name, mode: peaks[mode])
+    for name, precision, source in (("a", "fp32", "datasheet"), ("b", "bf16-autocast", "derived")):
+        _, s = train.run({**tiny_cfg, "run_name": name, "precision": precision})
+        assert s["peak_tflops_source"] == source
+
+
+def saved_dtypes(run, x):
+    seen = []
+    with torch.autograd.graph.saved_tensors_hooks(lambda t: (seen.append((t.dtype, tuple(t.shape))), t)[1], lambda t: t):
+        with run.autocast():
+            run.model(input_ids=x, labels=x, use_cache=False)
+    return seen
+
+
+def started(cfg):
+    run = train.Run(cfg)
+    run.setup()
+    return run, torch.randint(0, 512, (2, 64))
+
+
+def test_t1_matmuls_run_in_bf16_and_weights_stay_fp32(tiny_cfg):
+    run, x = started({**tiny_cfg, "precision": "bf16-autocast"})
+    matrix = (64, 192)
+    assert (torch.bfloat16, matrix) in saved_dtypes(run, x) or (torch.bfloat16, matrix[::-1]) in saved_dtypes(run, x)
+    loss, *_ = run.train_step(x)
+    assert {p.dtype for p in run.model.parameters()} == {torch.float32}
+    assert {v.dtype for s in run.opt.state.values() for k, v in s.items() if k != "step"} == {torch.float32}
+
+
+def test_baseline_saves_no_bf16_tensor(tiny_cfg):
+    run, x = started(tiny_cfg)
+    assert torch.bfloat16 not in {d for d, _ in saved_dtypes(run, x)}
+
+
+def test_t1_gradients_are_fp32_and_close_to_the_baseline(tiny_cfg):
+    grads = []
+    for name, precision in (("a", "fp32"), ("b", "bf16-autocast")):
+        run, x = started({**tiny_cfg, "run_name": name, "precision": precision})
+        torch.manual_seed(1)
+        x = torch.randint(0, 512, (2, 64))
+        with run.autocast():
+            loss = run.model(input_ids=x, labels=x, use_cache=False).loss
+        loss.backward()
+        grads.append(torch.cat([p.grad.flatten() for p in run.model.parameters()]))
+    assert grads[1].dtype == torch.float32
+    assert 0 < (grads[0] - grads[1]).norm() / grads[0].norm() < 0.1
+
+
+def test_t2_gives_the_same_losses_and_gradient_norms(tiny_cfg):
+    out = []
+    for name, ckpt in (("a", False), ("b", True)):
+        _, s = train.run({**tiny_cfg, "run_name": name, "grad_ckpt": ckpt, "max_steps": 20})
+        lines = (Path(s["run_dir"]) / "metrics.jsonl").read_text().splitlines()
+        out.append([(json.loads(line)["loss"], json.loads(line)["grad_norm"]) for line in lines])
+    assert np.allclose(out[0], out[1], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("ckpt, calls", [(False, 1), (True, 2)])
+def test_t2_runs_each_layer_two_times(tiny_cfg, monkeypatch, ckpt, calls):
+    run, x = started({**tiny_cfg, "grad_ckpt": ckpt})
+    mlp, count = run.model.model.layers[0].mlp, []
+    original = mlp.forward
+    mlp.forward = lambda h: (count.append(1), original(h))[1]
+    run.train_step(x)
+    assert len(count) == calls
+
+
+def test_t2_saves_less_memory_than_the_baseline(tiny_cfg):
+    size = {}
+    for ckpt in (False, True):
+        run, x = started({**tiny_cfg, "run_name": str(ckpt), "grad_ckpt": ckpt})
+        size[ckpt] = len(saved_dtypes(run, x))
+    assert size[True] < size[False] / 2
+
+
+def test_t1_and_t2_together_run(tiny_cfg):
+    code, s = train.run({**tiny_cfg, "precision": "bf16-autocast", "grad_ckpt": True})
+    assert code == train.EXIT_OK, s.get("traceback")
+    assert s["math_mode"] == "bf16"
+    assert s["prediction_validated"] is False
+
+
+@pytest.mark.parametrize("tf32, expected", [(True, "high"), (False, "highest")])
+def test_tf32_sets_the_matmul_precision(tiny_cfg, tf32, expected):
+    torch.set_float32_matmul_precision("medium")
+    _, s = train.run({**tiny_cfg, "allow_tf32": tf32})
+    assert torch.get_float32_matmul_precision() == expected
+    assert s["math_mode"] == ("tf32" if tf32 else "fp32")
+    torch.set_float32_matmul_precision("highest")
+
+
+def test_unknown_precision_is_refused():
+    with pytest.raises(ValueError):
+        train.load_config(None, ["precision=bf16"])
+
+
+def test_mfu_uses_the_peak_of_the_math_mode_and_hfu_counts_recompute(tiny_cfg, monkeypatch):
+    monkeypatch.setattr(env, "lookup_peak_tflops", lambda name, mode: {"fp32": 1.0, "bf16": 4.0}.get(mode))
+    _, a = train.run({**tiny_cfg, "run_name": "a"})
+    assert a["hfu"] == a["mfu"]
+    _, b = train.run({**tiny_cfg, "run_name": "b", "precision": "bf16-autocast", "grad_ckpt": True})
+    assert b["peak_tflops"] == 4.0
+    assert b["hfu"] / b["mfu"] == pytest.approx(1 + 2 * b["shape"]["n_params"] / b["flops_per_token"])
+    _, c = train.run({**tiny_cfg, "run_name": "c", "allow_tf32": True})
+    assert "mfu" not in c

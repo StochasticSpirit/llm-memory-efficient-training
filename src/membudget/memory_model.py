@@ -53,6 +53,17 @@ class ModelShape:
         return 4 * values
 
     @property
+    def activation_bytes_per_token_layer_bf16(self):
+        q, kv = self.n_heads * self.head_dim, self.n_kv_heads * self.head_dim
+        norms = 4 * (2 * self.n_heads + self.n_kv_heads + 2)
+        return 26 * self.hidden + 10 * q + 10 * kv + 8 * self.intermediate + norms
+
+    @property
+    def layer_matrix_params(self):
+        q, kv = self.n_heads * self.head_dim, self.n_kv_heads * self.head_dim
+        return 2 * self.hidden * q + 2 * self.hidden * kv + 3 * self.hidden * self.intermediate
+
+    @property
     def rounding_bytes(self):
         q, kv = self.n_heads * self.head_dim, self.n_kv_heads * self.head_dim
         layer = 2 * block_waste(4 * self.hidden * q) + 2 * block_waste(4 * self.hidden * kv)
@@ -91,6 +102,7 @@ class Prediction:
     logits: float = 0.0      # keep zero so prediction can be made without it
     workspace: int = 0
     rounding: int = 0
+    recompute: float = 0.0
 
     @property
     def after_load(self):
@@ -113,17 +125,22 @@ class Prediction:
         return self.between_steps + self.grads + self.rounding + self.embed_grad_temp
 
     @property
+    def phase_d(self):
+        return self.between_steps + self.grads + self.rounding + self.recompute if self.recompute else 0
+
+    @property
     def peak(self):
-        return max(self.phase_a, self.phase_b, self.phase_c)
+        return max(self.phase_a, self.phase_b, self.phase_c, self.phase_d)
 
     @property
     def peak_phase(self):
-        phases = {"activations": self.phase_a, "optimizer_step": self.phase_b, "backward_end": self.phase_c}
+        phases = {"activations": self.phase_a, "optimizer_step": self.phase_b, "backward_end": self.phase_c,
+                  "recompute": self.phase_d}
         return max(phases, key=phases.get)
 
     def as_dict(self):
         d = asdict(self)
-        for k in ("after_load", "between_steps", "phase_a", "phase_b", "phase_c", "peak"):
+        for k in ("after_load", "between_steps", "phase_a", "phase_b", "phase_c", "phase_d", "peak"):
             d[k] = getattr(self, k)
         return d
 
@@ -131,25 +148,39 @@ class Prediction:
         return {k: round(v / GIB, 3) for k, v in self.as_dict().items()}
 
 
-def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False):
-    if tokens and precision != "fp32":
-        raise NotImplementedError(f"activations are validated for fp32 only, not {precision}")
-    if cuda and (precision, optimizer) != ("fp32", "adamw"):
-        raise NotImplementedError(f"the CUDA terms are validated for fp32 and adamw only, not {precision} and {optimizer}")
+def is_validated(precision, optimizer, grad_ckpt):
+    return (precision, optimizer, grad_ckpt) == ("fp32", "adamw", False)
+
+
+def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False, grad_ckpt=False):
+    if cuda and optimizer != "adamw":
+        raise NotImplementedError(f"the CUDA terms exist for adamw only, not {optimizer}")
     p = PRECISION[precision]
     o = OPTIMIZER[optimizer]
-    n = shape.n_params
+    n, bf16 = shape.n_params, precision == "bf16-autocast"
+    layer = shape.activation_bytes_per_token_layer_bf16 if bf16 else shape.activation_bytes_per_token_layer
+    saved = 4 * shape.hidden if grad_ckpt else layer
+    cast_params = shape.embed_params + (0 if grad_ckpt else shape.n_layers * shape.layer_matrix_params)
+    outside = (10 if bf16 else 12) * shape.hidden + 12
+    grad_copies = 1 if bf16 else 2
+    recompute = 0
+    if grad_ckpt and tokens:
+        recompute = tokens * (layer + 4 * shape.hidden) - p["grad"] * shape.layer_matrix_params
+        recompute += p["cast_cache"] * shape.layer_matrix_params
+        recompute += tokens * 2 * shape.intermediate * p["act"]
+        recompute += p["grad"] * shape.embed_params if shape.tied_embeddings else 0
     return Prediction(
         weights=n * p["weight"],
         grads=n * p["grad"],
         optimizer=n * o["state"],
         optimizer_temp=n * o["temp"],
-        cast_cache=n * p["cast_cache"],
-        embed_grad_temp=2 * shape.embed_params * p["grad"] if shape.tied_embeddings else 0,
-        activations=tokens * shape.n_layers * shape.activation_bytes_per_token_layer,
+        cast_cache=cast_params * p["cast_cache"],
+        embed_grad_temp=grad_copies * shape.embed_params * p["grad"] if shape.tied_embeddings else 0,
+        activations=tokens * (shape.n_layers * saved + outside),
         logits=LOGITS_COPIES * tokens * shape.vocab * 4,
         workspace=CUBLAS_WORKSPACE if cuda else 0,
         rounding=shape.rounding_bytes if cuda else 0,
+        recompute=recompute,
     )
 
 

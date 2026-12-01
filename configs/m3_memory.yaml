@@ -1,0 +1,21 @@
+name: m3_memory
+base: configs/baseline_fp32.yaml
+runs:
+  - {name: 0.6B_s1024_b4_T1, model_name: Qwen/Qwen3-0.6B, seq_len: 1024, micro_batch: 4, precision: bf16-autocast}
+  - {name: 0.6B_s1024_b4_T2, model_name: Qwen/Qwen3-0.6B, seq_len: 1024, micro_batch: 4, grad_ckpt: true}
+  - {name: 0.6B_s1024_b4_T1T2, model_name: Qwen/Qwen3-0.6B, seq_len: 1024, micro_batch: 4, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 0.6B_s1024_b16_T1, model_name: Qwen/Qwen3-0.6B, seq_len: 1024, micro_batch: 16, precision: bf16-autocast}
+  - {name: 0.6B_s1024_b16_T2, model_name: Qwen/Qwen3-0.6B, seq_len: 1024, micro_batch: 16, grad_ckpt: true}
+  - {name: 0.6B_s1024_b16_T1T2, model_name: Qwen/Qwen3-0.6B, seq_len: 1024, micro_batch: 16, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 1.7B_s1024_b4_T1, model_name: Qwen/Qwen3-1.7B, seq_len: 1024, micro_batch: 4, precision: bf16-autocast}
+  - {name: 1.7B_s1024_b4_T2, model_name: Qwen/Qwen3-1.7B, seq_len: 1024, micro_batch: 4, grad_ckpt: true}
+  - {name: 1.7B_s1024_b4_T1T2, model_name: Qwen/Qwen3-1.7B, seq_len: 1024, micro_batch: 4, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 1.7B_s1024_b8_T1, model_name: Qwen/Qwen3-1.7B, seq_len: 1024, micro_batch: 8, precision: bf16-autocast}
+  - {name: 1.7B_s1024_b8_T2, model_name: Qwen/Qwen3-1.7B, seq_len: 1024, micro_batch: 8, grad_ckpt: true}
+  - {name: 1.7B_s1024_b8_T1T2, model_name: Qwen/Qwen3-1.7B, seq_len: 1024, micro_batch: 8, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 4B_s1024_b2_T1, model_name: Qwen/Qwen3-4B, seq_len: 1024, micro_batch: 2, precision: bf16-autocast}
+  - {name: 4B_s1024_b2_T2, model_name: Qwen/Qwen3-4B, seq_len: 1024, micro_batch: 2, grad_ckpt: true}
+  - {name: 4B_s1024_b2_T1T2, model_name: Qwen/Qwen3-4B, seq_len: 1024, micro_batch: 2, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 4B_s1024_b4_T1, model_name: Qwen/Qwen3-4B, seq_len: 1024, micro_batch: 4, precision: bf16-autocast}
+  - {name: 4B_s1024_b4_T2, model_name: Qwen/Qwen3-4B, seq_len: 1024, micro_batch: 4, grad_ckpt: true}
+  - {name: 4B_s1024_b4_T1T2, model_name: Qwen/Qwen3-4B, seq_len: 1024, micro_batch: 4, precision: bf16-autocast, grad_ckpt: true}

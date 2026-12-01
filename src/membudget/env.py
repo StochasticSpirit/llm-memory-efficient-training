@@ -9,8 +9,9 @@ from huggingface_hub import try_to_load_from_cache
 PACKAGES = ("torch", "transformers", "datasets", "tokenizers", "safetensors", "numpy", "bitsandbytes")
 
 PEAK_TFLOPS = {
-    "RTX PRO 6000 Blackwell Server Edition": {"fp32": 120.0},
+    "RTX PRO 6000 Blackwell Server Edition": {"fp32": 120.0, "bf16": 480.0},
 }
+DERIVED_PEAKS = {480.0}
 
 
 def command(args, cwd=None):
@@ -46,6 +47,12 @@ def lookup_peak_tflops(device_name, math_mode):
         if key in device_name:
             return peaks.get(math_mode)
     return None
+
+
+def peak_source(peak):
+    if peak is None:
+        return None
+    return "derived" if peak in DERIVED_PEAKS else "datasheet"
 
 
 def collect():

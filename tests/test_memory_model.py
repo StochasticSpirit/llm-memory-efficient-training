@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 import pytest
 import torch
 from torch.profiler import ProfilerActivity, profile
@@ -68,7 +70,8 @@ def test_first_gpu_check_values_in_gib():
 
 def test_autocast_cast_cache_only_in_phase_a():
     p = mm.predict(shape_06(), "bf16-autocast", "adamw")
-    assert p.phase_a == 14 * N_06
+    norms = 28 * (2 * 1024 + 2 * 128) + 1024
+    assert p.phase_a == 14 * N_06 - 2 * norms
     assert p.phase_b == 16 * N_06
     assert p.between_steps == 12 * N_06
 
@@ -165,7 +168,7 @@ def test_activations_and_logits_by_hand():
     shape = shape_06()
     assert shape.activation_bytes_per_token_layer == 123_048
     p = mm.predict(shape, tokens=1024)
-    assert p.activations == 1024 * 28 * 123_048
+    assert p.activations == 1024 * (28 * 123_048 + 12 * 1024 + 12)
     assert p.logits == 3 * 1024 * V * 4
     assert p.phase_a == 12 * N_06 + p.activations + p.logits
 
@@ -199,7 +202,69 @@ def test_cuda_terms_by_phase():
 
 
 def test_activations_only_for_the_validated_configuration():
-    with pytest.raises(NotImplementedError):
-        mm.predict(shape_06(), "bf16-autocast", tokens=1024)
+    assert mm.is_validated("fp32", "adamw", False)
+    assert not mm.is_validated("bf16-autocast", "adamw", False)
+    assert not mm.is_validated("fp32", "adamw", True)
     with pytest.raises(NotImplementedError):
         mm.predict(shape_06(), optimizer="adamw8bit", cuda=True)
+
+
+def measured_forward_backward(cfg, tokens, bf16, ckpt):
+    torch.manual_seed(0)
+    model = AutoModelForCausalLM.from_config(cfg, dtype=torch.float32, attn_implementation="sdpa").train()
+    if ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    x = torch.randint(0, 100, (1, tokens))
+    for measured in (False, True):
+        model.zero_grad(set_to_none=True)
+        with profile(activities=[ProfilerActivity.CPU], profile_memory=True) if measured else nullcontext() as prof:
+            with torch.autocast("cpu", dtype=torch.bfloat16, enabled=bf16):
+                loss = model(input_ids=x, labels=x, use_cache=False).loss
+            loss.backward()
+    live = peak = 0
+    events = [e for e in prof.profiler.kineto_results.events() if e.name() == "[memory]"]
+    for e in sorted(events, key=lambda e: e.start_ns()):
+        live += e.nbytes()
+        peak = max(peak, live)
+    return peak
+
+
+@pytest.mark.parametrize("bf16", [False, True])
+@pytest.mark.parametrize("ckpt", [False, True])
+@pytest.mark.parametrize("vocab, h, i, L, tokens", [(32_000, 128, 384, 6, 4), (512, 256, 768, 8, 1024),
+                                                    (20_000, 128, 384, 4, 256), (512, 256, 1024, 4, 2048),
+                                                    (512, 320, 640, 3, 1536), (2_000, 192, 1152, 5, 768),
+                                                    (20_000, 320, 640, 3, 1536)])
+def test_t1_t2_peak_against_measured_step(vocab, h, i, L, tokens, bf16, ckpt):
+    cfg = qwen3_config(h=h, i=i, L=L, a=4, vocab=vocab, kv=2, head_dim=32)
+    shape = mm.shape_from_config(cfg)
+    p = mm.predict(shape, "bf16-autocast" if bf16 else "fp32", "adamw", tokens, grad_ckpt=ckpt)
+    peak = max(p.phase_a, p.phase_c, p.phase_d) - p.between_steps
+    assert measured_forward_backward(cfg, tokens, bf16, ckpt) == pytest.approx(peak, rel=0.05)
+
+
+@pytest.mark.parametrize("h, i, a, g, d", [(1024, 3072, 16, 8, 128), (2560, 9728, 32, 8, 128), (512, 900, 4, 2, 96),
+                                           (320, 2048, 8, 8, 40), (640, 640, 6, 1, 64), (768, 1024, 12, 3, 128)])
+def test_t1_activation_formula_against_measured_layer(h, i, a, g, d):
+    live = {}
+    for L in (1, 2):
+        for tokens in (64, 128):
+            cfg = qwen3_config(h, i, L, a, vocab=128, kv=g, head_dim=d)
+            with torch.autocast("cpu", dtype=torch.bfloat16):
+                live[L, tokens] = cpu_live_after_forward(cfg, 1, tokens)
+    per_token = (live[2, 128] - live[1, 128] - live[2, 64] + live[1, 64]) / 64
+    shape = mm.shape_from_config(qwen3_config(h, i, 1, a, vocab=128, kv=g, head_dim=d))
+    assert per_token == shape.activation_bytes_per_token_layer_bf16
+    assert live[2, 64] - live[1, 64] - 64 * per_token == 2 * shape.layer_matrix_params
+
+
+@pytest.mark.parametrize("bf16, factor", [(False, 12), (True, 10)])
+@pytest.mark.parametrize("h, i, a, g, d", [(256, 768, 4, 2, 32), (512, 900, 4, 2, 96), (1024, 3072, 16, 8, 128)])
+def test_memory_outside_the_layers(h, i, a, g, d, bf16, factor):
+    cfg = qwen3_config(h, i, 1, a, vocab=128, kv=g, head_dim=d)
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=bf16):
+        per_token = (cpu_live_after_forward(cfg, 3, 128) - cpu_live_after_forward(cfg, 2, 128)) / 128
+    shape = mm.shape_from_config(cfg)
+    layer = shape.activation_bytes_per_token_layer_bf16 if bf16 else shape.activation_bytes_per_token_layer
+    logits = 128 * 4
+    assert per_token - layer - logits == factor * h + 12
