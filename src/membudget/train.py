@@ -42,6 +42,7 @@ DEFAULTS = {
     "lora_rank": 0,
     "parallel": "none",
 }
+AT_LEAST_ONE = ("max_steps", "seq_len", "micro_batch")
 NOT_YET = {"precision": "fp32", "grad_ckpt": False, "grad_accum": 1, "optimizer": "adamw", "lora_rank": 0, "parallel": "none"}
 
 
@@ -58,6 +59,8 @@ def check_value(key, value):
             pass
     if type(value) is not type(default):
         raise TypeError(f"{key}={value!r} must be {type(default).__name__}")
+    if key in AT_LEAST_ONE and value < 1:
+        raise ValueError(f"{key}={value} must be at least 1")
     return value
 
 
@@ -162,7 +165,11 @@ class Run:
         self.batches = batches(blocks, cfg["micro_batch"], cfg["seed"])
 
         self.phase = "load"
-        self.model = build_model(cfg, model_config).to(self.device).train()
+        model = build_model(cfg, model_config)
+        summary["n_params_loaded"] = sum(p.numel() for p in model.parameters())
+        if summary["n_params_loaded"] != shape.n_params:
+            raise ValueError(f"loaded {summary['n_params_loaded']} parameters, predicted {shape.n_params}")
+        self.model = model.to(self.device).train()
         summary["model_revision"] = getattr(self.model.config, "_commit_hash", None)
         summary["mem_after_load"] = memory_stats(self.device)
 

@@ -26,14 +26,14 @@ def fake(statuses, calls):
 
 def test_real_grid():
     points = rs.expand(yaml.safe_load((ROOT / "configs" / "sweep_baseline_oom.yaml").read_text()))
-    assert len(points) == len({p["name"] for p in points}) == 36
+    assert len(points) == len({p["name"] for p in points}) == 45
     batches = [p["micro_batch"] for p in points]
     assert batches == sorted(batches)
 
 
 def test_oom_skips_larger_batches_of_that_line_only(tmp_path):
     calls = []
-    rows, complete = rs.run_sweep(SWEEP, tmp_path, 9, fake({"A_s512_b2": "oom"}, calls))
+    rows, complete = rs.run_sweep(SWEEP, tmp_path, 9, run_one=fake({"A_s512_b2": "oom"}, calls))
     status = {r["name"]: r["status"] for r in rows}
     assert status["A_s512_b4"] == "skipped_after_oom"
     assert status["B_s512_b4"] == "ok"
@@ -42,9 +42,9 @@ def test_oom_skips_larger_batches_of_that_line_only(tmp_path):
 
 
 def test_resume_does_not_run_finished_points(tmp_path):
-    rs.run_sweep(SWEEP, tmp_path, 9, fake({"A_s512_b2": "oom"}, []))
+    rs.run_sweep(SWEEP, tmp_path, 9, run_one=fake({"A_s512_b2": "oom"}, []))
     calls = []
-    rows, _ = rs.run_sweep(SWEEP, tmp_path, 9, fake({}, calls))
+    rows, _ = rs.run_sweep(SWEEP, tmp_path, 9, run_one=fake({}, calls))
     assert calls == []
     assert len(rows) == 6
 
@@ -54,7 +54,7 @@ def test_resume_runs_failed_points_again_and_keeps_the_old_folder(tmp_path):
     (tmp_path / "B_s512_b1").mkdir()
     (tmp_path / "B_s512_b1" / "summary.json").write_text('{"status": "error"}')
     calls = []
-    _, complete = rs.run_sweep(SWEEP, tmp_path, 9, fake({}, calls))
+    _, complete = rs.run_sweep(SWEEP, tmp_path, 9, run_one=fake({}, calls))
     assert {"A_s512_b1", "B_s512_b1"} <= set(calls)
     assert complete
     assert len(list(tmp_path.glob("*.failed-*"))) == 2
@@ -63,20 +63,59 @@ def test_resume_runs_failed_points_again_and_keeps_the_old_folder(tmp_path):
 @pytest.mark.parametrize("status", ["error", "crash", "timeout"])
 def test_two_failures_in_a_row_stop_the_sweep(tmp_path, status):
     calls = []
-    _, complete = rs.run_sweep(SWEEP, tmp_path, 9, fake({"A_s512_b1": status, "B_s512_b1": status}, calls))
+    _, complete = rs.run_sweep(SWEEP, tmp_path, 9, run_one=fake({"A_s512_b1": status, "B_s512_b1": status}, calls))
     assert len(calls) == 2
     assert not complete
 
 
+def test_skipped_and_finished_points_do_not_reset_the_failure_count(tmp_path):
+    sweep = {**SWEEP, "grids": [{"model_name": ["q/A"], "seq_len": [1, 2, 3, 4], "micro_batch": [1, 2]}]}
+    statuses = {"A_s1_b1": "ok", "A_s2_b1": "oom", "A_s1_b2": "error", "A_s4_b2": "error"}
+    (tmp_path / "A_s3_b2").mkdir()
+    (tmp_path / "A_s3_b2" / "summary.json").write_text('{"status": "ok"}')
+    rows, complete = rs.run_sweep(sweep, tmp_path, 9, run_one=fake(statuses, []))
+    assert [r["status"] for r in rows[-4:]] == ["error", "skipped_after_oom", "ok", "error"]
+    assert not complete
+    calls = []
+    sweep["grids"][0]["seq_len"] = [1, 2, 3, 4, 5]
+    for old in tmp_path.glob("A_s?_b?"):
+        old.rename(f"{old}.old")
+    (tmp_path / "A_s3_b2").mkdir()
+    (tmp_path / "A_s3_b2" / "summary.json").write_text('{"status": "ok"}')
+    rs.run_sweep(sweep, tmp_path, 9, run_one=fake(statuses, calls))
+    assert calls[-1] == "A_s4_b2"
+
+
+def test_point_time_limit(tmp_path):
+    limits = []
+
+    def run_one(sweep, point, out_dir, timeout):
+        limits.append(timeout)
+        return {"status": "ok"}
+
+    rs.run_sweep(SWEEP, tmp_path, 120, max_point_minutes=20, run_one=run_one)
+    assert limits == [1200] * 6
+    limits.clear()
+    rs.run_sweep(SWEEP, tmp_path, 5, max_point_minutes=20, run_one=run_one)
+    assert all(290 < t <= 300 for t in limits)
+
+
+def test_point_that_hangs_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "command", lambda *a: [rs.sys.executable, "-c", "import time; time.sleep(60)"])
+    start = rs.time.monotonic()
+    assert rs.run_point(SWEEP, {"name": "x"}, tmp_path, 0.5)["status"] == "timeout"
+    assert rs.time.monotonic() - start < 10
+
+
 def test_one_failure_continues_but_is_not_complete(tmp_path):
-    rows, complete = rs.run_sweep(SWEEP, tmp_path, 9, fake({"A_s512_b1": "error"}, []))
+    rows, complete = rs.run_sweep(SWEEP, tmp_path, 9, run_one=fake({"A_s512_b1": "error"}, []))
     assert len(rows) == 6
     assert not complete
 
 
 def test_time_limit(tmp_path):
     calls = []
-    _, complete = rs.run_sweep(SWEEP, tmp_path, 0, fake({}, calls))
+    _, complete = rs.run_sweep(SWEEP, tmp_path, 0, run_one=fake({}, calls))
     assert calls == []
     assert not complete
 

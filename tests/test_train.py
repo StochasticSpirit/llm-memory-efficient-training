@@ -108,6 +108,46 @@ def test_failure_records_phase_and_step(tiny_cfg, monkeypatch, phase, error, sta
     assert ("mem_at_oom" in s) == (status == "oom")
 
 
+def checkpoint(tiny_cfg, path, lm_head):
+    from safetensors.torch import load_file, save_file
+    from transformers import AutoModelForCausalLM
+
+    config = train.build_model_config(tiny_cfg)
+    config.dtype = torch.bfloat16
+    AutoModelForCausalLM.from_config(config, dtype=torch.bfloat16).save_pretrained(path)
+    file = path / "model.safetensors"
+    tensors = load_file(file)
+    embedding = tensors["model.embed_tokens.weight"]
+    if lm_head != "absent":
+        tensors["lm_head.weight"] = embedding.clone() if lm_head == "equal" else embedding + 1
+    save_file(tensors, file, metadata={"format": "pt"})
+    return {**tiny_cfg, "init_from_config": None, "model_name": str(path)}
+
+
+@pytest.mark.parametrize("lm_head", ["absent", "equal"])
+def test_pretrained_checkpoint_loads_tied_in_fp32_and_trains(tiny_cfg, tmp_path, lm_head):
+    run = train.Run(checkpoint(tiny_cfg, tmp_path / "ckpt", lm_head))
+    code, s = run.execute()
+    assert code == train.EXIT_OK, s.get("traceback")
+    assert run.model.lm_head.weight is run.model.model.embed_tokens.weight
+    assert {p.dtype for p in run.model.parameters()} == {torch.float32}
+    assert s["n_params_loaded"] == s["shape"]["n_params"]
+
+
+def test_checkpoint_that_does_not_tie_is_refused(tiny_cfg, tmp_path):
+    code, s = train.run(checkpoint(tiny_cfg, tmp_path / "ckpt", "different"))
+    assert (code, s["status"], s["phase"]) == (train.EXIT_ERROR, "error", "load")
+    assert "parameters" in s["error"]
+
+
+@pytest.mark.parametrize("key", ["max_steps", "seq_len", "micro_batch"])
+@pytest.mark.parametrize("value", [0, -4])
+def test_sizes_below_one_are_refused(key, value):
+    with pytest.raises(ValueError):
+        train.load_config(None, [f"{key}={value}"])
+    assert train.load_config(None, [f"{key}=1"])[key] == 1
+
+
 def test_setup_error_still_writes_summary(tiny_cfg):
     code, s = train.run({**tiny_cfg, "init_from_config": None})
     assert (code, saved(s)["status"], saved(s)["phase"]) == (train.EXIT_ERROR, "error", "setup")

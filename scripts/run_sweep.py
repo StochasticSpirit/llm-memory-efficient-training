@@ -67,7 +67,7 @@ def write_rows(rows, path):
         writer.writerows(rows)
 
 
-def run_sweep(sweep, out_dir, max_minutes, run_one=run_point):
+def run_sweep(sweep, out_dir, max_minutes, max_point_minutes=20, run_one=run_point):
     out_dir.mkdir(parents=True, exist_ok=True)
     start, rows, oom, failures = time.monotonic(), [], set(), 0
     for point in expand(sweep):
@@ -82,15 +82,15 @@ def run_sweep(sweep, out_dir, max_minutes, run_one=run_point):
             if left <= 0:
                 print("time limit reached")
                 return rows, False
-            summary = run_one(sweep, point, out_dir, left)
+            summary = run_one(sweep, point, out_dir, min(left, max_point_minutes * 60))
+            failures = failures + 1 if summary["status"] in ("error", "crash", "timeout") else 0
         if summary["status"] == "oom":
             oom.add(line)
-        failures = failures + 1 if summary["status"] in ("error", "crash", "timeout") else 0
         rows.append(to_row(point, summary))
         write_rows(rows, out_dir / "results.csv")
         print(point["name"], summary["status"], summary.get("phase", ""), flush=True)
         if failures == 2:
-            print("two failures one after the other: stop")
+            print("two failures with no successful run between them: stop")
             return rows, False
     return rows, not any(r["status"] in ("error", "crash", "timeout") for r in rows)
 
@@ -100,6 +100,7 @@ def main(argv=None):
     ap.add_argument("sweep")
     ap.add_argument("--out", default=None)
     ap.add_argument("--max-minutes", type=float, default=180)
+    ap.add_argument("--max-point-minutes", type=float, default=20)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--allow-dirty", action="store_true")
     args = ap.parse_args(argv)
@@ -113,7 +114,7 @@ def main(argv=None):
     if git_state()["git_dirty"] is not False and not args.allow_dirty:
         print("the repo has uncommitted changes: commit first")
         return 1
-    _, complete = run_sweep(sweep, out_dir, args.max_minutes)
+    _, complete = run_sweep(sweep, out_dir, args.max_minutes, args.max_point_minutes)
     return 0 if complete else 1
 
 
