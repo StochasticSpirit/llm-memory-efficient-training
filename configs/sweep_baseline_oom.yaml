@@ -1,0 +1,6 @@
+name: baseline_oom
+base: configs/baseline_fp32.yaml
+grids:
+  - {model_name: [Qwen/Qwen3-0.6B], seq_len: [512, 1024, 2048], micro_batch: [1, 2, 4, 8, 16]}
+  - {model_name: [Qwen/Qwen3-1.7B], seq_len: [512, 1024, 2048], micro_batch: [1, 2, 4, 8]}
+  - {model_name: [Qwen/Qwen3-4B], seq_len: [512, 1024, 2048], micro_batch: [1, 2, 4]}
