@@ -1,0 +1,293 @@
+{
+  "peak_bytes": 12628375712,
+  "by_site": [
+    {
+      "site": "train.py:217 train_step",
+      "bytes": 4768400600,
+      "blocks": 930,
+      "largest": 622329856
+    },
+    {
+      "site": "modeling_utils.py:3710 to",
+      "bytes": 2384200192,
+      "blocks": 312,
+      "largest": 622329856
+    },
+    {
+      "site": "unknown",
+      "bytes": 1278214144,
+      "blocks": 3,
+      "largest": 622329856
+    },
+    {
+      "site": "modeling_qwen3.py:81 forward",
+      "bytes": 1056964608,
+      "blocks": 84,
+      "largest": 12582912
+    },
+    {
+      "site": "loss_utils.py:40 fixed_cross_entropy",
+      "bytes": 622329860,
+      "blocks": 2,
+      "largest": 622329856
+    },
+    {
+      "site": "modeling_qwen3.py:62 forward",
+      "bytes": 594382848,
+      "blocks": 226,
+      "largest": 8388608
+    },
+    {
+      "site": "activations.py:103 forward",
+      "bytes": 352321536,
+      "blocks": 28,
+      "largest": 12582912
+    },
+    {
+      "site": "modeling_qwen3.py:244 forward",
+      "bytes": 268435456,
+      "blocks": 29,
+      "largest": 33554432
+    },
+    {
+      "site": "modeling_qwen3.py:63 forward",
+      "bytes": 239075328,
+      "blocks": 57,
+      "largest": 4194304
+    },
+    {
+      "site": "sdpa_attention.py:170 sdpa_attention_forward",
+      "bytes": 236716480,
+      "blocks": 112,
+      "largest": 8388608
+    },
+    {
+      "site": "modeling_qwen3.py:160 apply_rotary_pos_emb",
+      "bytes": 234881024,
+      "blocks": 28,
+      "largest": 8388608
+    },
+    {
+      "site": "modeling_qwen3.py:245 forward",
+      "bytes": 117440512,
+      "blocks": 28,
+      "largest": 4194304
+    },
+    {
+      "site": "modeling_qwen3.py:246 forward",
+      "bytes": 117440512,
+      "blocks": 28,
+      "largest": 4194304
+    },
+    {
+      "site": "modeling_qwen3.py:161 apply_rotary_pos_emb",
+      "bytes": 117440512,
+      "blocks": 28,
+      "largest": 4194304
+    },
+    {
+      "site": "modeling_qwen3.py:308 forward",
+      "bytes": 117440512,
+      "blocks": 28,
+      "largest": 4194304
+    },
+    {
+      "site": "modeling_qwen3.py:314 forward",
+      "bytes": 117440512,
+      "blocks": 28,
+      "largest": 4194304
+    },
+    {
+      "site": "modeling_qwen3.py:373 forward",
+      "bytes": 4194304,
+      "blocks": 1,
+      "largest": 4194304
+    },
+    {
+      "site": "modeling_qwen3.py:126 forward",
+      "bytes": 524288,
+      "blocks": 1,
+      "largest": 524288
+    },
+    {
+      "site": "modeling_qwen3.py:127 forward",
+      "bytes": 524288,
+      "blocks": 1,
+      "largest": 524288
+    },
+    {
+      "site": "train.py:229 loop",
+      "bytes": 8192,
+      "blocks": 1,
+      "largest": 8192
+    },
+    {
+      "site": "train.py:213 train_step",
+      "bytes": 4,
+      "blocks": 1,
+      "largest": 4
+    }
+  ],
+  "largest_blocks": [
+    {
+      "bytes": 622329856,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 622329856,
+      "site": "train.py:217 train_step"
+    },
+    {
+      "bytes": 622329856,
+      "site": "train.py:217 train_step"
+    },
+    {
+      "bytes": 622329856,
+      "site": "loss_utils.py:40 fixed_cross_entropy"
+    },
+    {
+      "bytes": 622329856,
+      "site": "unknown"
+    },
+    {
+      "bytes": 622329856,
+      "site": "unknown"
+    },
+    {
+      "bytes": 33554432,
+      "site": "modeling_qwen3.py:244 forward"
+    },
+    {
+      "bytes": 33554432,
+      "site": "unknown"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    },
+    {
+      "bytes": 12582912,
+      "site": "modeling_utils.py:3710 to"
+    }
+  ]
+}

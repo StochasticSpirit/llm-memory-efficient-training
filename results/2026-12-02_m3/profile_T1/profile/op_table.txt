@@ -1,0 +1,46 @@
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                          ProfilerStep*         0.00%       0.000us         0.00%       0.000us       0.000us     399.543ms       214.51%     399.543ms     133.181ms             3  
+                                          phase_forward         0.00%       0.000us         0.00%       0.000us       0.000us     105.010ms        56.38%     105.010ms      35.003ms             3  
+                                               aten::mm         3.37%      20.050ms         4.73%      28.161ms      15.884us      47.963ms        25.75%      47.963ms      27.052us          1773  
+                              Optimizer.step#AdamW.step         0.00%       0.000us         0.00%       0.000us       0.000us      34.694ms        18.63%      34.694ms      11.565ms             3  
+                                    aten::_fused_adamw_         0.09%     563.027us         0.11%     683.667us     227.889us      34.140ms        18.33%      34.140ms      11.380ms             3  
+void at::native::(anonymous namespace)::multi_tensor...         0.00%       0.000us         0.00%       0.000us       0.000us      34.140ms        18.33%      34.140ms       2.276ms            15  
+                                            aten::copy_         2.08%      12.381ms         5.41%      32.227ms       7.608us      25.442ms        13.66%      25.442ms       6.006us          4236  
+                                              aten::mul         4.02%      23.956ms         7.18%      42.773ms       9.887us      18.310ms         9.83%      18.310ms       4.233us          4326  
+                                             phase_clip         0.00%       0.000us         0.00%       0.000us       0.000us      15.989ms         8.58%      15.989ms       5.330ms             3  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us      12.256ms         6.58%      12.256ms       6.600us          1857  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us      10.667ms         5.73%      10.667ms       6.999us          1524  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      10.222ms         5.49%      10.222ms       5.033us          2031  
+                                    aten::_foreach_mul_         0.02%     140.130us         0.04%     225.888us      75.296us       9.639ms         5.18%       9.639ms       3.213ms             3  
+void at::native::(anonymous namespace)::multi_tensor...         0.00%       0.000us         0.00%       0.000us       0.000us       9.639ms         5.18%       9.639ms     642.609us            15  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       8.750ms         4.70%       8.750ms      34.721us           252  
+                                             aten::add_         0.60%       3.555ms         1.33%       7.950ms       7.240us       7.711ms         4.14%       7.711ms       7.023us          1098  
+                        aten::_flash_attention_backward         0.39%       2.333ms         1.30%       7.758ms      92.356us       6.678ms         3.59%       7.703ms      91.697us            84  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       6.009ms         3.23%       6.009ms       7.886us           762  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       5.960ms         3.20%       5.960ms      17.737us           336  
+void pytorch_flash::flash_bwd_dq_dk_dv_loop_seqk_par...         0.00%       0.000us         0.00%       0.000us       0.000us       5.953ms         3.20%       5.953ms      70.864us            84  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       5.737ms         3.08%       5.737ms      65.939us            87  
+                                              aten::sum         1.12%       6.680ms         1.96%      11.694ms      13.822us       5.679ms         3.05%       5.679ms       6.713us           846  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       5.502ms         2.95%       5.502ms      32.748us           168  
+                       aten::_log_softmax_backward_data         0.01%      33.390us         0.01%      57.049us      19.016us       5.057ms         2.72%       5.057ms       1.686ms             3  
+void at::native::(anonymous namespace)::cunn_SoftMax...         0.00%       0.000us         0.00%       0.000us       0.000us       5.057ms         2.72%       5.057ms       1.686ms             3  
+                                    aten::_foreach_norm         0.26%       1.566ms         0.30%       1.774ms     591.310us       4.857ms         2.61%       4.862ms       1.621ms             3  
+void at::native::(anonymous namespace)::multi_tensor...         0.00%       0.000us         0.00%       0.000us       0.000us       4.844ms         2.60%       4.844ms     322.944us            15  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       4.725ms         2.54%       4.725ms      28.126us           168  
+                                     aten::_log_softmax         0.01%      47.120us         0.01%      73.790us      24.597us       4.263ms         2.29%       4.263ms       1.421ms             3  
+void at::native::(anonymous namespace)::cunn_SoftMax...         0.00%       0.000us         0.00%       0.000us       0.000us       4.263ms         2.29%       4.263ms       1.421ms             3  
+                         aten::_flash_attention_forward         0.16%     974.613us         0.57%       3.418ms      40.688us       3.706ms         1.99%       3.706ms      44.116us            84  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       3.504ms         1.88%       3.504ms      13.905us           252  
+void at::native::reduce_kernel<128, 4, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us       3.412ms         1.83%       3.412ms      10.066us           339  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       3.142ms         1.69%       3.142ms      18.701us           168  
+                                            aten::fill_         0.16%     947.408us         0.41%       2.434ms       6.933us       3.111ms         1.67%       3.111ms       8.863us           351  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       3.107ms         1.67%       3.107ms       8.928us           348  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       2.924ms         1.57%       2.924ms       2.866us          1020  
+void pytorch_flash::flash_fwd_splitkv_kernel<Flash_f...         0.00%       0.000us         0.00%       0.000us       0.000us       2.769ms         1.49%       2.769ms      32.961us            84  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       2.717ms         1.46%       2.717ms     905.775us             3  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       2.683ms         1.44%       2.683ms     894.223us             3  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 595.784ms
+Self CUDA time total: 186.259ms
