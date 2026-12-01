@@ -134,7 +134,7 @@ class Run:
         self.records = []
         self.out = make_run_dir(cfg)
         self.logger = JsonlLogger(self.out / "metrics.jsonl")
-        self.summary = {"status": None, "run_dir": str(self.out), "prediction_has_activations": False}
+        self.summary = {"status": None, "run_dir": str(self.out), "prediction_has_activations": cfg["attn_implementation"] == "sdpa"}
 
     def setup(self):
         cfg, summary = self.cfg, self.summary
@@ -151,7 +151,9 @@ class Run:
         summary["shape"] = vars(shape)
         summary["device"] = info["device_name"]
         summary["git_commit"], summary["git_dirty"] = info["git_commit"], info["git_dirty"]
-        summary["prediction_bytes"] = mm.predict(shape, cfg["precision"], cfg["optimizer"]).as_dict()
+        tokens = cfg["micro_batch"] * cfg["seq_len"] if summary["prediction_has_activations"] else 0
+        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, self.device.type == "cuda")
+        summary["prediction_bytes"] = prediction.as_dict()
         summary["flops_per_token"] = flops_per_token(
             shape.n_params, shape.n_layers, shape.n_heads, shape.head_dim, cfg["seq_len"]
         )
@@ -170,7 +172,7 @@ class Run:
         if summary["n_params_loaded"] != shape.n_params:
             raise ValueError(f"loaded {summary['n_params_loaded']} parameters, predicted {shape.n_params}")
         self.model = model.to(self.device).train()
-        summary["model_revision"] = getattr(self.model.config, "_commit_hash", None)
+        summary["model_revision"] = env.model_revision(cfg["model_name"])
         summary["mem_after_load"] = memory_stats(self.device)
 
         self.phase = "optimizer_init"
@@ -225,6 +227,9 @@ class Run:
         summary = self.summary
         summary["phase"], summary["step"] = self.phase, self.step
         summary["measured"] = summarize(self.records, self.cfg["measure_from"])
+        peak = summary["measured"].get("peak_allocated_bytes")
+        if peak and summary["prediction_has_activations"]:
+            summary["prediction_error"] = summary["prediction_bytes"]["peak"] / peak - 1
         speed = summary["measured"].get("tokens_per_s_median")
         if speed and summary.get("peak_tflops"):
             summary["mfu"] = summary["flops_per_token"] * speed / (summary["peak_tflops"] * 1e12)

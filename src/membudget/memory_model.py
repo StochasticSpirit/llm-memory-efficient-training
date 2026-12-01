@@ -3,6 +3,9 @@ from dataclasses import asdict, dataclass
 import torch
 
 GIB = 2**30
+MIB = 2**20
+CUBLAS_WORKSPACE = 64 * MIB
+LOGITS_COPIES = 3
 
 # Bytes per parameter (weight, grad, cast cache) and bytes per saved activation value (act)
 PRECISION = {
@@ -17,6 +20,14 @@ OPTIMIZER = {
     "adamw8bit": {"state": 2, "temp": 0},
     "sgd": {"state": 0, "temp": 0},
 }
+
+
+def block_waste(size):
+    if size < 10 * MIB:
+        return 0
+    waste = -size % (2 * MIB)
+    return waste if waste <= MIB else 0
+
 
 # make ModelShape from the list of typed fields
 @dataclass
@@ -34,6 +45,19 @@ class ModelShape:
     @property
     def embed_params(self):
         return self.vocab * self.hidden
+
+    @property
+    def activation_bytes_per_token_layer(self):
+        q, kv = self.n_heads * self.head_dim, self.n_kv_heads * self.head_dim
+        values = 6 * self.hidden + 4 * q + 4 * kv + 4 * self.intermediate + 2 * self.n_heads + self.n_kv_heads + 2
+        return 4 * values
+
+    @property
+    def rounding_bytes(self):
+        q, kv = self.n_heads * self.head_dim, self.n_kv_heads * self.head_dim
+        layer = 2 * block_waste(4 * self.hidden * q) + 2 * block_waste(4 * self.hidden * kv)
+        layer += 3 * block_waste(4 * self.hidden * self.intermediate)
+        return self.n_layers * layer + block_waste(4 * self.embed_params)
 
 
 def shape_from_config(config):
@@ -65,26 +89,28 @@ class Prediction:
     embed_grad_temp: int
     activations: float = 0.0 # keep zero so prediction can be made without it
     logits: float = 0.0      # keep zero so prediction can be made without it
+    workspace: int = 0
+    rounding: int = 0
 
     @property
     def after_load(self):
-        return self.weights
+        return self.weights + self.rounding
 
     @property
     def between_steps(self):
-        return self.weights + self.optimizer
+        return self.weights + self.optimizer + self.workspace + 3 * self.rounding
 
     @property
     def phase_a(self):
-        return self.weights + self.optimizer + self.cast_cache + self.activations + self.logits
+        return self.between_steps + self.cast_cache + self.activations + self.logits
 
     @property
     def phase_b(self):
-        return self.weights + self.grads + self.optimizer + self.optimizer_temp
+        return self.between_steps + self.grads + self.rounding + self.optimizer_temp
 
     @property
     def phase_c(self):
-        return self.weights + self.grads + self.optimizer + self.embed_grad_temp
+        return self.between_steps + self.grads + self.rounding + self.embed_grad_temp
 
     @property
     def peak(self):
@@ -105,7 +131,11 @@ class Prediction:
         return {k: round(v / GIB, 3) for k, v in self.as_dict().items()}
 
 
-def predict(shape, precision="fp32", optimizer="adamw"):
+def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False):
+    if tokens and precision != "fp32":
+        raise NotImplementedError(f"activations are validated for fp32 only, not {precision}")
+    if cuda and (precision, optimizer) != ("fp32", "adamw"):
+        raise NotImplementedError(f"the CUDA terms are validated for fp32 and adamw only, not {precision} and {optimizer}")
     p = PRECISION[precision]
     o = OPTIMIZER[optimizer]
     n = shape.n_params
@@ -116,6 +146,10 @@ def predict(shape, precision="fp32", optimizer="adamw"):
         optimizer_temp=n * o["temp"],
         cast_cache=n * p["cast_cache"],
         embed_grad_temp=2 * shape.embed_params * p["grad"] if shape.tied_embeddings else 0,
+        activations=tokens * shape.n_layers * shape.activation_bytes_per_token_layer,
+        logits=LOGITS_COPIES * tokens * shape.vocab * 4,
+        workspace=CUBLAS_WORKSPACE if cuda else 0,
+        rounding=shape.rounding_bytes if cuda else 0,
     )
 
 

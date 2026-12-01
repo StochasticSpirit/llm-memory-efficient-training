@@ -197,6 +197,53 @@ def test_exit_code_of_the_program(tiny_cfg, tmp_path):
     assert call("run_name=bad", "data_path=missing.npy") == 1
 
 
+def test_summary_has_the_prediction_for_its_tokens(tiny_cfg):
+    _, s = train.run(tiny_cfg)
+    assert s["prediction_has_activations"] is True
+    assert s["prediction_bytes"]["logits"] == 3 * 2 * 64 * 512 * 4
+
+
+def test_prediction_error_compares_with_the_measured_peak(tiny_cfg, monkeypatch):
+    def fake(device):
+        return {"allocated": 1, "peak_allocated": 1000, "reserved": 2, "peak_reserved": 2000, "alloc_retries": 0}
+
+    monkeypatch.setattr(train, "memory_stats", fake)
+    _, s = train.run(tiny_cfg)
+    assert s["prediction_error"] == pytest.approx(s["prediction_bytes"]["peak"] / 1000 - 1)
+
+
+def test_eager_attention_has_no_activation_prediction(tiny_cfg):
+    _, s = train.run({**tiny_cfg, "attn_implementation": "eager"})
+    assert s["status"] == "ok"
+    assert s["prediction_has_activations"] is False
+    assert "prediction_error" not in s
+
+
+def test_model_revision(tmp_path, monkeypatch):
+    commit = "c1899de289a04d12100db370d81485cdf75e47ca"
+    path = str(tmp_path / "snapshots" / commit / "config.json")
+    monkeypatch.setattr(env, "try_to_load_from_cache", lambda repo, file: path)
+    assert env.model_revision("Qwen/Qwen3-0.6B") == commit
+    monkeypatch.setattr(env, "try_to_load_from_cache", lambda repo, file: None)
+    assert env.model_revision("Qwen/Qwen3-0.6B") is None
+    assert env.model_revision(None) is None
+    monkeypatch.undo()
+    assert env.model_revision(str(tmp_path)) is None
+
+
+def test_model_revision_with_the_real_cache_layout(tmp_path, monkeypatch):
+    from huggingface_hub import try_to_load_from_cache
+
+    commit = "c1899de289a04d12100db370d81485cdf75e47ca"
+    repo = tmp_path / "models--Qwen--Qwen3-0.6B"
+    (repo / "refs").mkdir(parents=True)
+    (repo / "refs" / "main").write_text(commit)
+    (repo / "snapshots" / commit).mkdir(parents=True)
+    (repo / "snapshots" / commit / "config.json").write_text("{}")
+    monkeypatch.setattr(env, "try_to_load_from_cache", lambda r, f: try_to_load_from_cache(r, f, cache_dir=tmp_path))
+    assert env.model_revision("Qwen/Qwen3-0.6B") == commit
+
+
 def test_env_record():
     info = env.collect()
     assert info["packages"]["torch"] == torch.__version__.split("+")[0]

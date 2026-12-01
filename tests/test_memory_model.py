@@ -143,3 +143,63 @@ def test_meta_model_uses_no_memory():
     with torch.device("meta"):
         model = AutoModelForCausalLM.from_config(qwen3_config(1024, 3072, 28, 16))
     assert all(p.device.type == "meta" for p in model.parameters())
+
+
+def cpu_live_after_forward(cfg, micro_batch, seq_len):
+    model = AutoModelForCausalLM.from_config(cfg, dtype=torch.float32, attn_implementation="sdpa")
+    x = torch.randint(0, 100, (micro_batch, seq_len))
+    with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as prof:
+        loss = model(input_ids=x, labels=x, use_cache=False).loss  # noqa: F841
+    return sum(e.nbytes() for e in prof.profiler.kineto_results.events() if e.name() == "[memory]")
+
+
+@pytest.mark.parametrize("h, i, a, g, d", [(1024, 3072, 16, 8, 128), (2048, 6144, 16, 8, 128), (2560, 9728, 32, 8, 128),
+                                           (512, 900, 4, 2, 96), (320, 2048, 8, 8, 40), (640, 640, 6, 1, 64)])
+def test_activation_formula_against_measured_layer(h, i, a, g, d):
+    live = [cpu_live_after_forward(qwen3_config(h, i, L, a, vocab=128, kv=g, head_dim=d), 2, 64) for L in (1, 2)]
+    shape = mm.shape_from_config(qwen3_config(h, i, 1, a, vocab=128, kv=g, head_dim=d))
+    assert (live[1] - live[0]) / 128 == shape.activation_bytes_per_token_layer
+
+
+def test_activations_and_logits_by_hand():
+    shape = shape_06()
+    assert shape.activation_bytes_per_token_layer == 123_048
+    p = mm.predict(shape, tokens=1024)
+    assert p.activations == 1024 * 28 * 123_048
+    assert p.logits == 3 * 1024 * V * 4
+    assert p.phase_a == 12 * N_06 + p.activations + p.logits
+
+
+def test_tokens_default_gives_part_1():
+    p = mm.predict(shape_06())
+    assert (p.activations, p.logits, p.workspace, p.rounding) == (0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("name, mib", [("0.6B", 0.5), ("1.7B", 1.0), ("4B", 108.25)])
+def test_rounding_of_one_copy(name, mib):
+    m = QWEN3[name]
+    shape = mm.shape_from_config(qwen3_config(m["h"], m["i"], m["L"], m["a"]))
+    assert shape.rounding_bytes == mib * 2**20
+
+
+@pytest.mark.parametrize("mib, waste", [(95, 1), (94, 0), (94.5, 1.5), (9.5, 0), (10, 0), (11, 1), (96, 0)])
+def test_allocator_rounding_rule(mib, waste):
+    expected = waste if waste <= 1 else 0
+    assert mm.block_waste(int(mib * 2**20)) == expected * 2**20
+
+
+def test_cuda_terms_by_phase():
+    p = mm.predict(shape_06(), cuda=True)
+    w, r = 64 * 2**20, 2**19
+    assert p.after_load == 4 * N_06 + r
+    assert p.between_steps == 12 * N_06 + w + 3 * r
+    assert p.phase_a == 12 * N_06 + w + 3 * r
+    assert p.phase_b == 16 * N_06 + w + 4 * r
+    assert p.phase_c == 16 * N_06 + 8 * shape_06().embed_params + w + 4 * r
+
+
+def test_activations_only_for_the_validated_configuration():
+    with pytest.raises(NotImplementedError):
+        mm.predict(shape_06(), "bf16-autocast", tokens=1024)
+    with pytest.raises(NotImplementedError):
+        mm.predict(shape_06(), optimizer="adamw8bit", cuda=True)

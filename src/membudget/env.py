@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import torch
+from huggingface_hub import try_to_load_from_cache
 
 PACKAGES = ("torch", "transformers", "datasets", "tokenizers", "safetensors", "numpy", "bitsandbytes")
 
@@ -31,6 +32,13 @@ def version(package):
         return importlib.metadata.version(package)
     except importlib.metadata.PackageNotFoundError:
         return None
+
+
+def model_revision(model_name):
+    if model_name is None or Path(model_name).exists():
+        return None
+    path = try_to_load_from_cache(model_name, "config.json")
+    return Path(path).parent.name if isinstance(path, str) else None
 
 
 def lookup_peak_tflops(device_name, math_mode):
