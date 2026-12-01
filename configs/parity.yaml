@@ -1,0 +1,11 @@
+max_steps: 40
+measure_from: 10
+seed: 0
+limits_percent:
+  same_math: {step0_loss: 0.01, step0_grad_norm: 0.1, per_step_loss: 0.1}
+  optimizer: {step0_loss: 0.01, step0_grad_norm: 0.1, per_step_loss: 2.0}
+  precision: {step0_loss: 1.0, step0_grad_norm: 5.0, per_step_loss: 2.0}
+groups:
+  same_math: [T2, T3, T5]
+  optimizer: [T4]
+  precision: [T1, TF32, combinations]
