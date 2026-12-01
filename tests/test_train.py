@@ -1,0 +1,174 @@
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from membudget import env, train
+
+
+def losses(summary):
+    lines = (Path(summary["run_dir"]) / "metrics.jsonl").read_text().splitlines()
+    return [json.loads(line)["loss"] for line in lines]
+
+
+def saved(summary):
+    return json.loads((Path(summary["run_dir"]) / "summary.json").read_text())
+
+
+def test_smoke_writes_four_files(tiny_cfg):
+    code, s = train.run(tiny_cfg)
+    assert code == train.EXIT_OK, s.get("traceback")
+    assert {p.name for p in Path(s["run_dir"]).iterdir()} == {"config.yaml", "env.json", "metrics.jsonl", "summary.json"}
+    assert (s["status"], s["phase"], s["step"]) == ("ok", "done", 5)
+    assert s["measured"]["measured_steps"] == 4
+    assert all(math.isfinite(x) for x in losses(s))
+
+
+def test_loss_falls_on_repeated_data(tiny_cfg):
+    tiny_cfg.update(max_steps=30, micro_batch=64, lr=3e-3)
+    _, s = train.run(tiny_cfg)
+    assert losses(s)[-1] < losses(s)[0] - 0.5
+
+
+def test_same_seed_same_losses_other_seed_differs(tiny_cfg):
+    out = [losses(train.run({**tiny_cfg, "run_name": n, "seed": seed})[1]) for n, seed in (("a", 0), ("b", 0), ("c", 1))]
+    assert out[0] == out[1]
+    assert out[0] != out[2]
+
+
+def test_unknown_key_fails_in_file_and_in_override(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("micro_bach: 8\n")
+    with pytest.raises(KeyError):
+        train.load_config(bad)
+    with pytest.raises(KeyError):
+        train.load_config(None, ["micro_bach=8"])
+
+
+def test_value_types():
+    assert train.load_config(None, ["lr=1e-5"])["lr"] == 1e-5
+    for bad in ("micro_batch=2.5", "micro_batch=true", "lr=fast", "grad_ckpt=1"):
+        with pytest.raises(TypeError):
+            train.load_config(None, [bad])
+    with pytest.raises(ValueError):
+        train.load_config(None, ["micro_batch"])
+
+
+@pytest.mark.parametrize("change", [{"precision": "bf16-autocast"}, {"grad_ckpt": True}, {"grad_accum": 2},
+                                    {"optimizer": "adamw8bit"}, {"lora_rank": 8}, {"parallel": "ddp"}])
+def test_techniques_are_not_implemented_yet(tiny_cfg, change):
+    with pytest.raises(NotImplementedError):
+        train.run({**tiny_cfg, **change})
+
+
+def test_same_run_name_keeps_first_result(tiny_cfg):
+    _, s = train.run(tiny_cfg)
+    first = losses(s)
+    with pytest.raises(FileExistsError):
+        train.run({**tiny_cfg, "seed": 1})
+    assert losses(s) == first
+
+
+def test_loss_not_finite_stops_the_run(tiny_cfg):
+    code, s = train.run({**tiny_cfg, "lr": float("inf")})
+    assert (code, saved(s)["status"]) == (train.EXIT_ERROR, "error")
+    assert "FloatingPointError" in s["error"]
+    assert s["step"] < 5
+
+
+@pytest.mark.parametrize("phase", train.PHASES)
+@pytest.mark.parametrize("error, status, exit_code", [
+    (torch.OutOfMemoryError("CUDA out of memory"), "oom", 3),
+    (RuntimeError("some defect"), "error", 1),
+])
+def test_failure_records_phase_and_step(tiny_cfg, monkeypatch, phase, error, status, exit_code):
+    target = {
+        "forward": (torch.nn.Module, "__call__"),
+        "backward": (torch.Tensor, "backward"),
+        "clip": (torch.nn.utils, "clip_grad_norm_"),
+        "optimizer_step": (torch.optim.AdamW, "step"),
+    }[phase]
+    original, run = getattr(*target), train.Run(tiny_cfg)
+
+    def fail_at_step_2(*args, **kwargs):
+        if run.step == 2 and run.phase == phase:
+            raise error
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(*target, fail_at_step_2)
+    code, s = run.execute()
+    assert code == exit_code
+    assert [saved(s)[k] for k in ("status", "phase", "step")] == [status, phase, 2]
+    assert len(losses(s)) == 2
+    assert ("mem_at_oom" in s) == (status == "oom")
+
+
+def test_setup_error_still_writes_summary(tiny_cfg):
+    code, s = train.run({**tiny_cfg, "init_from_config": None})
+    assert (code, saved(s)["status"], saved(s)["phase"]) == (train.EXIT_ERROR, "error", "setup")
+
+
+def test_token_outside_vocabulary_fails_before_load(tiny_cfg):
+    np.save(tiny_cfg["data_path"], np.full(4096, 512, dtype=np.uint32))
+    _, s = train.run(tiny_cfg)
+    assert (s["status"], s["phase"]) == ("error", "data")
+    assert "vocabulary" in s["error"]
+
+
+def test_adamw_is_fused(tiny_cfg):
+    run = train.Run(tiny_cfg)
+    run.execute()
+    assert run.opt.defaults["fused"] is True
+
+
+def test_each_phase_has_its_own_peak(tiny_cfg, monkeypatch):
+    run, peaks = train.Run(tiny_cfg), dict(zip(train.PHASES, (50, 90, 40, 70)))
+
+    def fake_stats(device):
+        peak = peaks.get(run.phase, 0)
+        return {"allocated": 1, "peak_allocated": peak, "reserved": 2, "peak_reserved": peak + 5, "alloc_retries": 0}
+
+    monkeypatch.setattr(train, "memory_stats", fake_stats)
+    _, s = run.execute()
+    assert run.records[0]["phase_peak_allocated"] == peaks
+    assert s["measured"]["peak_allocated_bytes"] == 90
+    assert s["measured"]["peak_reserved_bytes"] == 95
+
+
+def test_peak_counter_is_reset_at_each_phase(tiny_cfg, monkeypatch):
+    calls = []
+    run = train.Run({**tiny_cfg, "max_steps": 1})
+    monkeypatch.setattr(train, "reset_peak", lambda device: calls.append(run.phase))
+    run.execute()
+    assert calls == ["optimizer_init", *train.PHASES]
+
+
+def test_exit_code_of_the_program(tiny_cfg, tmp_path):
+    def call(*extra):
+        return subprocess.run([sys.executable, "-m", "membudget.train", "--config", "configs/tiny_cpu.yaml",
+                               f"data_path={tiny_cfg['data_path']}", f"out_dir={tmp_path}", *extra],
+                              cwd=Path(__file__).parents[1], capture_output=True).returncode
+    assert call("run_name=good") == 0
+    assert call("run_name=bad", "data_path=missing.npy") == 1
+
+
+def test_env_record():
+    info = env.collect()
+    assert info["packages"]["torch"] == torch.__version__.split("+")[0]
+    assert len(info["git_commit"]) == 40
+    assert isinstance(info["git_dirty"], bool)
+
+
+def test_git_state_outside_a_repo(tmp_path):
+    assert env.git_state(tmp_path) == {"git_commit": None, "git_dirty": None}
+
+
+def test_peak_tflops_lookup():
+    assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "fp32") == 120.0
+    assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "bf16") is None
+    assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", "fp32") is None

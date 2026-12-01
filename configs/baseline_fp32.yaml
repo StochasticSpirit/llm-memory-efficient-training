@@ -1,0 +1,8 @@
+model_name: Qwen/Qwen3-0.6B
+data_path: data/gsm8k_qwen3.npy
+seq_len: 1024
+micro_batch: 1
+max_steps: 20
+measure_from: 5
+lr: 1.0e-5
+device: cuda

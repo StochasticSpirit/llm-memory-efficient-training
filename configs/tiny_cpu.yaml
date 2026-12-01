@@ -1,0 +1,17 @@
+init_from_config:
+  model_type: qwen3
+  vocab_size: 512
+  hidden_size: 64
+  intermediate_size: 192
+  num_hidden_layers: 2
+  num_attention_heads: 4
+  num_key_value_heads: 2
+  head_dim: 16
+  tie_word_embeddings: true
+data_path: data/tiny_random.npy
+seq_len: 64
+micro_batch: 2
+max_steps: 6
+measure_from: 2
+lr: 1.0e-3
+device: cpu

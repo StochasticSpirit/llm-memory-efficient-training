@@ -1,0 +1,262 @@
+import argparse
+import json
+import math
+import random
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+
+from membudget import env
+from membudget import memory_model as mm
+from membudget.data import batches, load_blocks, read_meta
+from membudget.metrics import JsonlLogger, Timer, flops_per_token, memory_stats, reset_peak, summarize
+
+EXIT_OK, EXIT_ERROR, EXIT_OOM = 0, 1, 3
+PHASES = ("forward", "backward", "clip", "optimizer_step")
+
+DEFAULTS = {
+    "model_name": None,
+    "init_from_config": None,
+    "data_path": "data/gsm8k_qwen3.npy",
+    "seq_len": 1024,
+    "micro_batch": 1,
+    "max_steps": 20,
+    "measure_from": 5,
+    "lr": 1.0e-5,
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "seed": 0,
+    "attn_implementation": "sdpa",
+    "device": "auto",
+    "out_dir": "runs",
+    "run_name": None,
+    "precision": "fp32",
+    "grad_ckpt": False,
+    "grad_accum": 1,
+    "optimizer": "adamw",
+    "lora_rank": 0,
+    "parallel": "none",
+}
+NOT_YET = {"precision": "fp32", "grad_ckpt": False, "grad_accum": 1, "optimizer": "adamw", "lora_rank": 0, "parallel": "none"}
+
+
+def check_value(key, value):
+    if key not in DEFAULTS:
+        raise KeyError(f"unknown config key: {key}")
+    default = DEFAULTS[key]
+    if default is None:
+        return value
+    if isinstance(default, float) and not isinstance(value, bool):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            pass
+    if type(value) is not type(default):
+        raise TypeError(f"{key}={value!r} must be {type(default).__name__}")
+    return value
+
+
+def load_config(path=None, overrides=()):
+    values = dict(yaml.safe_load(Path(path).read_text()) or {}) if path else {}
+    for item in overrides:
+        key, sep, raw = item.partition("=")
+        if not sep:
+            raise ValueError(f"override {item!r} must be key=value")
+        values[key] = yaml.safe_load(raw)
+    return {**DEFAULTS, **{k: check_value(k, v) for k, v in values.items()}}
+
+
+def check_implemented(cfg):
+    todo = [f"{k}={cfg[k]}" for k, only in NOT_YET.items() if cfg[k] != only]
+    if todo:
+        raise NotImplementedError("not implemented yet: " + ", ".join(todo))
+
+
+def pick_device(name):
+    if name == "auto":
+        name = "cuda" if torch.cuda.is_available() else "cpu"
+    return torch.device(name)
+
+
+def build_model_config(cfg):
+    from transformers import AutoConfig
+
+    if cfg["init_from_config"] is not None:
+        spec = dict(cfg["init_from_config"])
+        return AutoConfig.for_model(spec.pop("model_type"), **spec)
+    if cfg["model_name"] is None:
+        raise ValueError("set model_name or init_from_config")
+    return AutoConfig.from_pretrained(cfg["model_name"])
+
+
+def build_model(cfg, model_config):
+    from transformers import AutoModelForCausalLM
+
+    kwargs = {"dtype": torch.float32, "attn_implementation": cfg["attn_implementation"]}
+    if cfg["init_from_config"] is not None:
+        return AutoModelForCausalLM.from_config(model_config, **kwargs)
+    return AutoModelForCausalLM.from_pretrained(cfg["model_name"], **kwargs)
+
+
+def make_run_dir(cfg):
+    model = (cfg["model_name"] or "random-init").split("/")[-1]
+    auto = f"{model}_s{cfg['seq_len']}_b{cfg['micro_batch']}_{time.strftime('%Y%m%d-%H%M%S')}"
+    out = Path(cfg["out_dir"]) / (cfg["run_name"] or auto)
+    out.mkdir(parents=True, exist_ok=False)
+    return out
+
+
+def merge_peaks(phase_mem):
+    merged = dict(list(phase_mem.values())[-1])
+    if merged["peak_allocated"] is not None:
+        for key in ("peak_allocated", "peak_reserved"):
+            merged[key] = max(m[key] for m in phase_mem.values())
+    return merged
+
+
+def is_oom(error):
+    return isinstance(error, torch.OutOfMemoryError) or "out of memory" in str(error).lower()
+
+
+class Run:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.device = pick_device(cfg["device"])
+        self.phase, self.step = "setup", -1
+        self.records = []
+        self.out = make_run_dir(cfg)
+        self.logger = JsonlLogger(self.out / "metrics.jsonl")
+        self.summary = {"status": None, "run_dir": str(self.out), "prediction_has_activations": False}
+
+    def setup(self):
+        cfg, summary = self.cfg, self.summary
+        (self.out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+        info = env.collect()
+        (self.out / "env.json").write_text(json.dumps(info, indent=2))
+
+        random.seed(cfg["seed"])
+        np.random.seed(cfg["seed"])
+        torch.manual_seed(cfg["seed"])
+
+        model_config = build_model_config(cfg)
+        shape = mm.shape_from_config(model_config)
+        summary["shape"] = vars(shape)
+        summary["device"] = info["device_name"]
+        summary["git_commit"], summary["git_dirty"] = info["git_commit"], info["git_dirty"]
+        summary["prediction_bytes"] = mm.predict(shape, cfg["precision"], cfg["optimizer"]).as_dict()
+        summary["flops_per_token"] = flops_per_token(
+            shape.n_params, shape.n_layers, shape.n_heads, shape.head_dim, cfg["seq_len"]
+        )
+        summary["peak_tflops"] = env.lookup_peak_tflops(info["device_name"], "fp32")
+
+        self.phase = "data"
+        blocks = load_blocks(cfg["data_path"], cfg["seq_len"])
+        if int(blocks.max()) >= shape.vocab:
+            raise ValueError(f"token ID {int(blocks.max())} is not in the vocabulary of {shape.vocab}")
+        summary["data_meta"] = read_meta(cfg["data_path"])
+        self.batches = batches(blocks, cfg["micro_batch"], cfg["seed"])
+
+        self.phase = "load"
+        self.model = build_model(cfg, model_config).to(self.device).train()
+        summary["model_revision"] = getattr(self.model.config, "_commit_hash", None)
+        summary["mem_after_load"] = memory_stats(self.device)
+
+        self.phase = "optimizer_init"
+        self.opt = torch.optim.AdamW(
+            self.model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"], fused=True
+        )
+
+    def train_step(self, x):
+        phase_mem = {}
+        reset_peak(self.device)
+        with Timer(self.device) as t:
+            for self.phase in PHASES:
+                if self.phase == "forward":
+                    loss = self.model(input_ids=x, labels=x, use_cache=False).loss
+                elif self.phase == "backward":
+                    loss.backward()
+                elif self.phase == "clip":
+                    norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg["max_grad_norm"])
+                else:
+                    self.opt.step()
+                    self.opt.zero_grad(set_to_none=True)
+                phase_mem[self.phase] = memory_stats(self.device)
+                reset_peak(self.device)
+        self.phase = "log"
+        return loss.item(), norm.item(), t.seconds, phase_mem
+
+    def loop(self):
+        for self.step in range(self.cfg["max_steps"]):
+            epoch, x = next(self.batches)
+            x = x.to(self.device)
+            loss, norm, seconds, phase_mem = self.train_step(x)
+            record = {
+                "step": self.step,
+                "epoch": epoch,
+                "loss": loss,
+                "grad_norm": norm,
+                "step_time_s": seconds,
+                "tokens": x.numel(),
+                "tokens_per_s": x.numel() / seconds,
+                "mem": merge_peaks(phase_mem),
+                "phase_peak_allocated": {k: m["peak_allocated"] for k, m in phase_mem.items()},
+            }
+            self.records.append(record)
+            self.logger.log(record)
+            if self.step == 0:
+                self.summary["mem_after_first_step"] = memory_stats(self.device)
+            if not (math.isfinite(loss) and math.isfinite(norm)):
+                raise FloatingPointError(f"loss {loss} or gradient norm {norm} is not finite")
+        self.phase = "done"
+
+    def finish(self):
+        summary = self.summary
+        summary["phase"], summary["step"] = self.phase, self.step
+        summary["measured"] = summarize(self.records, self.cfg["measure_from"])
+        speed = summary["measured"].get("tokens_per_s_median")
+        if speed and summary.get("peak_tflops"):
+            summary["mfu"] = summary["flops_per_token"] * speed / (summary["peak_tflops"] * 1e12)
+        (self.out / "summary.json").write_text(json.dumps(summary, indent=2))
+
+    def execute(self):
+        code = EXIT_ERROR
+        try:
+            self.setup()
+            self.loop()
+            self.summary["status"], code = "ok", EXIT_OK
+        except Exception as e:
+            self.summary["status"] = "error"
+            if is_oom(e):
+                self.summary["status"], code = "oom", EXIT_OOM
+                self.summary["mem_at_oom"] = memory_stats(self.device)
+            self.summary["error"] = f"{type(e).__name__}: {e}"[:1000]
+            self.summary["traceback"] = traceback.format_exc()
+        finally:
+            self.logger.close()
+            self.finish()
+        return code, self.summary
+
+
+def run(cfg):
+    check_implemented(cfg)
+    return Run(cfg).execute()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config")
+    ap.add_argument("overrides", nargs="*", help="key=value")
+    args = ap.parse_args(argv)
+    code, summary = run(load_config(args.config, args.overrides))
+    keys = ("status", "phase", "step", "run_dir", "mfu", "error", "measured")
+    print(json.dumps({k: summary.get(k) for k in keys}, indent=2))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
