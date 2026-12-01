@@ -1,0 +1,70 @@
+{
+  "status": "oom",
+  "run_dir": "runs/baseline_oom/Qwen3-1.7B_s2048_b8",
+  "prediction_has_activations": false,
+  "shape": {
+    "n_params": 1720574976,
+    "n_layers": 28,
+    "hidden": 2048,
+    "intermediate": 6144,
+    "n_heads": 16,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "vocab": 151936,
+    "tied_embeddings": true
+  },
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "git_commit": "0c19699a62280fc65020890eb6ed3100587e4b50",
+  "git_dirty": false,
+  "prediction_bytes": {
+    "weights": 6882299904,
+    "grads": 6882299904,
+    "optimizer": 13764599808,
+    "optimizer_temp": 0,
+    "cast_cache": 0,
+    "embed_grad_temp": 2489319424,
+    "activations": 0.0,
+    "logits": 0.0,
+    "after_load": 6882299904,
+    "between_steps": 20646899712,
+    "phase_a": 20646899712.0,
+    "phase_b": 27529199616,
+    "phase_c": 30018519040,
+    "peak": 30018519040
+  },
+  "flops_per_token": 11732736000,
+  "peak_tflops": 120.0,
+  "data_meta": {
+    "tokenizer": "Qwen/Qwen3-0.6B",
+    "dataset": "openai/gsm8k",
+    "subset": "main",
+    "split": "train",
+    "n_examples": 7473,
+    "n_tokens": 1390694,
+    "max_token_id": 151645,
+    "vocab_size": 151669,
+    "eos_token_id": 151645,
+    "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+  },
+  "n_params_loaded": 1720574976,
+  "model_revision": null,
+  "mem_after_load": {
+    "allocated": 6883349504,
+    "peak_allocated": 6883349504,
+    "reserved": 7002390528,
+    "peak_reserved": 7002390528,
+    "alloc_retries": 0
+  },
+  "mem_at_oom": {
+    "allocated": 97593263104,
+    "peak_allocated": 97593345024,
+    "reserved": 97846820864,
+    "peak_reserved": 97913929728,
+    "alloc_retries": 1
+  },
+  "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 9.27 GiB. GPU 0 has a total capacity of 94.97 GiB of which 3.17 GiB is free. Including non-PyTorch memory, this process has 91.79 GiB memory in use. Of the allocated memory 90.89 GiB is allocated by PyTorch, and 241.81 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)",
+  "traceback": "Traceback (most recent call last):\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 237, in execute\n    self.loop()\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 204, in loop\n    loss, norm, seconds, phase_mem = self.train_step(x)\n                                     ^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 187, in train_step\n    loss = self.model(input_ids=x, labels=x, use_cache=False).loss\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/utils/generic.py\", line 943, in wrapper\n    output = func(self, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 482, in forward\n    logits = self.lm_head(hidden_states[:, slice_indices, :])\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py\", line 134, in forward\n    return F.linear(input, self.weight, self.bias)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 9.27 GiB. GPU 0 has a total capacity of 94.97 GiB of which 3.17 GiB is free. Including non-PyTorch memory, this process has 91.79 GiB memory in use. Of the allocated memory 90.89 GiB is allocated by PyTorch, and 241.81 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)\n",
+  "phase": "forward",
+  "step": 0,
+  "measured": {}
+}

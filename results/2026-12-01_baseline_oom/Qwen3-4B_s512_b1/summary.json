@@ -1,0 +1,80 @@
+{
+  "status": "ok",
+  "run_dir": "runs/baseline_oom/Qwen3-4B_s512_b1",
+  "prediction_has_activations": false,
+  "shape": {
+    "n_params": 4022468096,
+    "n_layers": 36,
+    "hidden": 2560,
+    "intermediate": 9728,
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "vocab": 151936,
+    "tied_embeddings": true
+  },
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "git_commit": "0c19699a62280fc65020890eb6ed3100587e4b50",
+  "git_dirty": false,
+  "prediction_bytes": {
+    "weights": 16089872384,
+    "grads": 16089872384,
+    "optimizer": 32179744768,
+    "optimizer_temp": 0,
+    "cast_cache": 0,
+    "embed_grad_temp": 3111649280,
+    "activations": 0.0,
+    "logits": 0.0,
+    "after_load": 16089872384,
+    "between_steps": 48269617152,
+    "phase_a": 48269617152.0,
+    "phase_b": 64359489536,
+    "phase_c": 67471138816,
+    "peak": 67471138816
+  },
+  "flops_per_token": 25040778240,
+  "peak_tflops": 120.0,
+  "data_meta": {
+    "tokenizer": "Qwen/Qwen3-0.6B",
+    "dataset": "openai/gsm8k",
+    "subset": "main",
+    "split": "train",
+    "n_examples": 7473,
+    "n_tokens": 1390694,
+    "max_token_id": 151645,
+    "vocab_size": 151669,
+    "eos_token_id": 151645,
+    "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+  },
+  "n_params_loaded": 4022468096,
+  "model_revision": null,
+  "mem_after_load": {
+    "allocated": 16203381760,
+    "peak_allocated": 16203381760,
+    "reserved": 16204693504,
+    "peak_reserved": 16204693504,
+    "alloc_retries": 0
+  },
+  "mem_after_first_step": {
+    "allocated": 48677459968,
+    "peak_allocated": 48677460992,
+    "reserved": 68457332736,
+    "peak_reserved": 68457332736,
+    "alloc_retries": 0
+  },
+  "phase": "done",
+  "step": 19,
+  "measured": {
+    "steps": 20,
+    "measured_steps": 15,
+    "final_loss": 0.8371850848197937,
+    "step_time_median_s": 0.3626316809999821,
+    "step_time_iqr_s": 0.0005160545000251204,
+    "step_time_p95_s": 0.3630372942000065,
+    "tokens_per_s_median": 1411.900908900525,
+    "peak_allocated_bytes": 67984626688,
+    "peak_reserved_bytes": 73127690240,
+    "alloc_retries": 0
+  },
+  "mfu": 0.29462581297193746
+}

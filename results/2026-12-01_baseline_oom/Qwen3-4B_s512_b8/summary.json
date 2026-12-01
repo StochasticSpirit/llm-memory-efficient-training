@@ -1,0 +1,84 @@
+{
+  "status": "oom",
+  "run_dir": "runs/baseline_oom/Qwen3-4B_s512_b8",
+  "prediction_has_activations": false,
+  "shape": {
+    "n_params": 4022468096,
+    "n_layers": 36,
+    "hidden": 2560,
+    "intermediate": 9728,
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "vocab": 151936,
+    "tied_embeddings": true
+  },
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "git_commit": "0c19699a62280fc65020890eb6ed3100587e4b50",
+  "git_dirty": false,
+  "prediction_bytes": {
+    "weights": 16089872384,
+    "grads": 16089872384,
+    "optimizer": 32179744768,
+    "optimizer_temp": 0,
+    "cast_cache": 0,
+    "embed_grad_temp": 3111649280,
+    "activations": 0.0,
+    "logits": 0.0,
+    "after_load": 16089872384,
+    "between_steps": 48269617152,
+    "phase_a": 48269617152.0,
+    "phase_b": 64359489536,
+    "phase_c": 67471138816,
+    "peak": 67471138816
+  },
+  "flops_per_token": 25040778240,
+  "peak_tflops": 120.0,
+  "data_meta": {
+    "tokenizer": "Qwen/Qwen3-0.6B",
+    "dataset": "openai/gsm8k",
+    "subset": "main",
+    "split": "train",
+    "n_examples": 7473,
+    "n_tokens": 1390694,
+    "max_token_id": 151645,
+    "vocab_size": 151669,
+    "eos_token_id": 151645,
+    "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+  },
+  "n_params_loaded": 4022468096,
+  "model_revision": null,
+  "mem_after_load": {
+    "allocated": 16203381760,
+    "peak_allocated": 16203381760,
+    "reserved": 16204693504,
+    "peak_reserved": 16204693504,
+    "alloc_retries": 0
+  },
+  "mem_after_first_step": {
+    "allocated": 48611952640,
+    "peak_allocated": 48611953664,
+    "reserved": 84141932544,
+    "peak_reserved": 84141932544,
+    "alloc_retries": 0
+  },
+  "mem_at_oom": {
+    "allocated": 95391210496,
+    "peak_allocated": 97880563200,
+    "reserved": 100336140288,
+    "peak_reserved": 100336140288,
+    "alloc_retries": 1
+  },
+  "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 2.32 GiB. GPU 0 has a total capacity of 94.97 GiB of which 861.56 MiB is free. Including non-PyTorch memory, this process has 94.12 GiB memory in use. Of the allocated memory 91.16 GiB is allocated by PyTorch, and 2.29 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)",
+  "traceback": "Traceback (most recent call last):\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 237, in execute\n    self.loop()\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 204, in loop\n    loss, norm, seconds, phase_mem = self.train_step(x)\n                                     ^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 189, in train_step\n    loss.backward()\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/_tensor.py\", line 623, in backward\n    torch.autograd.backward(\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/autograd/__init__.py\", line 395, in backward\n    _engine_run_backward(\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/autograd/graph.py\", line 1072, in _engine_run_backward\n    return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.32 GiB. GPU 0 has a total capacity of 94.97 GiB of which 861.56 MiB is free. Including non-PyTorch memory, this process has 94.12 GiB memory in use. Of the allocated memory 91.16 GiB is allocated by PyTorch, and 2.29 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)\n",
+  "phase": "backward",
+  "step": 1,
+  "measured": {
+    "steps": 1,
+    "measured_steps": 0,
+    "final_loss": 1.539443016052246,
+    "peak_allocated_bytes": 67965505536,
+    "peak_reserved_bytes": 84141932544,
+    "alloc_retries": 0
+  }
+}

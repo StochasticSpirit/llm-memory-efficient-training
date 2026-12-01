@@ -1,0 +1,12 @@
+{
+  "tokenizer": "Qwen/Qwen3-0.6B",
+  "dataset": "openai/gsm8k",
+  "subset": "main",
+  "split": "train",
+  "n_examples": 7473,
+  "n_tokens": 1390694,
+  "max_token_id": 151645,
+  "vocab_size": 151669,
+  "eos_token_id": 151645,
+  "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+}
