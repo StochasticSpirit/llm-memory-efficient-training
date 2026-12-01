@@ -1,0 +1,59 @@
+import importlib.metadata
+import platform
+import subprocess
+from pathlib import Path
+
+import torch
+
+PACKAGES = ("torch", "transformers", "datasets", "tokenizers", "safetensors", "numpy", "bitsandbytes")
+
+PEAK_TFLOPS = {
+    "RTX PRO 6000 Blackwell Server Edition": {"fp32": 120.0},
+}
+
+
+def command(args, cwd=None):
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=10, cwd=cwd)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def git_state(cwd=Path(__file__).parent):
+    commit = command(["git", "rev-parse", "HEAD"], cwd)
+    status = command(["git", "status", "--porcelain"], cwd)
+    return {"git_commit": commit, "git_dirty": None if status is None else bool(status)}
+
+
+def version(package):
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def lookup_peak_tflops(device_name, math_mode):
+    for key, peaks in PEAK_TFLOPS.items():
+        if key in device_name:
+            return peaks.get(math_mode)
+    return None
+
+
+def collect():
+    info = {
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "packages": {p: version(p) for p in PACKAGES},
+        "torch_cuda": torch.version.cuda,
+        "cuda_available": torch.cuda.is_available(),
+        "device_name": "cpu",
+        **git_state(),
+    }
+    if info["cuda_available"]:
+        props = torch.cuda.get_device_properties(0)
+        info["device_name"] = props.name
+        info["total_memory_bytes"] = props.total_memory
+        info["compute_capability"] = f"{props.major}.{props.minor}"
+        info["driver"] = command(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
+    return info
