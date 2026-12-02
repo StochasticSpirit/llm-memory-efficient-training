@@ -40,3 +40,24 @@ def test_t1_t2_prediction_against_gpu(run):
     p = mm.predict(mm.ModelShape(**s["shape"]), cfg["precision"], tokens=cfg["micro_batch"] * cfg["seq_len"], cuda=True,
                    grad_ckpt=cfg["grad_ckpt"])
     assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.003)
+
+
+M4 = ROOT.parent / "2026-12-02_m4"
+M4_RUNS = sorted(p.parent for p in M4.glob("m4_*/*/summary.json"))
+
+
+def test_all_m4_runs_are_present():
+    assert len(M4_RUNS) == 15 + 19 + 8
+
+
+@pytest.mark.parametrize("run", M4_RUNS, ids=lambda r: r.name)
+def test_m4_prediction_against_gpu(run):
+    import yaml
+
+    s, cfg = json.loads((run / "summary.json").read_text()), yaml.safe_load((run / "config.yaml").read_text())
+    p = mm.predict(mm.ModelShape(**s["shape"]), cfg["precision"], cfg["optimizer"], cfg["micro_batch"] * cfg["seq_len"],
+                   cuda=True, grad_ckpt=cfg["grad_ckpt"], grad_accum=cfg["grad_accum"], lora_rank=cfg["lora_rank"])
+    if s["status"] == "oom":
+        assert not mm.fits(p, 94.97 * 2**30, 0.67 * 2**30)
+        return
+    assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.005)

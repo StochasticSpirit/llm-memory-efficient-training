@@ -210,3 +210,21 @@ def test_lora_list(tmp_path):
         check_implemented(cfg)
         assert (cfg["lora_rank"], cfg["lora_alpha"]) == (16, 32.0)
         assert cfg["max_steps"] == (40 if point["name"].startswith("LoRA_") else 20)
+
+
+def test_m5_boundary_list(tmp_path):
+    import csv
+
+    from membudget.train import check_implemented, load_config
+
+    sweep = yaml.safe_load((ROOT / "configs" / "m5_boundary.yaml").read_text())
+    points = rs.expand(sweep)
+    predicted = {r["name"]: r["prediction"] for r in csv.DictReader((ROOT / "results/predictions/2026-12-02_m5.csv").open())}
+    assert len(points) == len(predicted) == 16
+    for point in points:
+        cmd = rs.command(sweep, point, tmp_path)
+        cfg = load_config(ROOT / sweep["base"], cmd[cmd.index("--config") + 2:])
+        check_implemented(cfg)
+        assert cfg["model_name"] == "Qwen/Qwen3-4B" and cfg["max_steps"] == 10
+        assert point["name"][:-3] in predicted
+    assert sorted(predicted.values()) == ["fits"] * 8 + ["oom"] * 8

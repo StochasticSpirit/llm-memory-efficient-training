@@ -1,0 +1,20 @@
+name: m5_boundary
+base: configs/baseline_fp32.yaml
+common: {model_name: Qwen/Qwen3-4B, max_steps: 10, measure_from: 3}
+runs:
+  - {name: 4B_s1024_b4_T1, micro_batch: 4, precision: bf16-autocast}
+  - {name: 4B_s1024_b8_T1, micro_batch: 8, precision: bf16-autocast}
+  - {name: 4B_s1024_b16_T2, micro_batch: 16, grad_ckpt: true}
+  - {name: 4B_s1024_b32_T2, micro_batch: 32, grad_ckpt: true}
+  - {name: 4B_s1024_b4_T4, micro_batch: 4, optimizer: adamw8bit}
+  - {name: 4B_s1024_b8_T4, micro_batch: 8, optimizer: adamw8bit}
+  - {name: 4B_s1024_b16_T1T2, micro_batch: 16, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 4B_s1024_b32_T1T2, micro_batch: 32, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 4B_s1024_b32_T2T4, micro_batch: 32, grad_ckpt: true, optimizer: adamw8bit}
+  - {name: 4B_s1024_b64_T2T4, micro_batch: 64, grad_ckpt: true, optimizer: adamw8bit}
+  - {name: 4B_s1024_b32_T1T2T4, micro_batch: 32, precision: bf16-autocast, grad_ckpt: true, optimizer: adamw8bit}
+  - {name: 4B_s1024_b64_T1T2T4, micro_batch: 64, precision: bf16-autocast, grad_ckpt: true, optimizer: adamw8bit}
+  - {name: 4B_s1024_b4_LoRA, micro_batch: 4, lora_rank: 16}
+  - {name: 4B_s1024_b8_LoRA, micro_batch: 8, lora_rank: 16}
+  - {name: 4B_s1024_b32_LoRAT1T2, micro_batch: 32, precision: bf16-autocast, grad_ckpt: true, lora_rank: 16}
+  - {name: 4B_s1024_b64_LoRAT1T2, micro_batch: 64, precision: bf16-autocast, grad_ckpt: true, lora_rank: 16}

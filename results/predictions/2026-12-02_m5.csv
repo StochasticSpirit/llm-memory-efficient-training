@@ -1,0 +1,17 @@
+name,predicted_peak_bytes,predicted_peak_gib,phase,prediction
+4B_s1024_b4_T1,93178341376,86.779,activations,fits
+4B_s1024_b8_T1,129634887680,120.732,activations,oom
+4B_s1024_b16_T2,85092395008,79.248,activations,fits
+4B_s1024_b32_T2,121507538944,113.163,activations,oom
+4B_s1024_b4_T4,76227743744,70.993,activations,fits
+4B_s1024_b8_T4,127955750912,119.168,activations,oom
+4B_s1024_b16_T1T2,88074414080.0,82.026,forward,fits
+4B_s1024_b32_T1T2,122117679104,113.731,activations,oom
+4B_s1024_b32_T2T4,97330024448,90.646,activations,fits
+4B_s1024_b64_T2T4,170160312320,158.474,activations,oom
+4B_s1024_b32_T1T2T4,97940164608,91.214,activations,fits
+4B_s1024_b64_T1T2T4,170602680320,158.886,activations,oom
+4B_s1024_b4_LoRA,62421121024,58.134,activations,fits
+4B_s1024_b8_LoRA,108175390720,100.746,activations,oom
+4B_s1024_b32_LoRAT1T2,90107279360,83.919,activations,fits
+4B_s1024_b64_LoRAT1T2,162769795072,151.591,activations,oom

@@ -151,3 +151,27 @@ def test_peak_of_a_lora_step_against_measured(vocab, h, i, L, tokens, bf16):
         peak = max(peak, live)
     p = mm.predict(mm.shape_from_config(cfg), "bf16-autocast" if bf16 else "fp32", tokens=tokens, lora_rank=16)
     assert peak == pytest.approx(p.peak - p.between_steps, rel=0.03)
+
+
+def test_frozen_weights_are_not_in_the_autocast_cache():
+    shape = shape_06()
+    p = mm.predict(shape, "bf16-autocast", tokens=1024, grad_ckpt=True, lora_rank=16)
+    full = mm.predict(shape, "bf16-autocast", tokens=1024, grad_ckpt=True)
+    t = lora.lora_params(shape, 16)
+    assert p.forward_extra - 2.5 * 1024 * shape.vocab * 4 == 2 * (shape.embed_params + t)
+    assert full.forward_extra - p.forward_extra == 2 * (shape.n_layers * shape.layer_matrix_params) - 2 * t
+
+
+@pytest.mark.parametrize("trains, casts", [(True, 1), (False, 3)])
+def test_autocast_caches_only_weights_that_train(trains, casts):
+    from torch.profiler import ProfilerActivity, profile
+
+    layer = nn.Linear(64, 96, bias=False)
+    layer.weight.requires_grad_(trains)
+    x = torch.randn(4, 64)
+    with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as prof:
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            outputs = [layer(x) for _ in range(3)]  # noqa: F841
+    weight_copy = 64 * 96 * 2
+    events = [e for e in prof.profiler.kineto_results.events() if e.name() == "[memory]" and e.nbytes() == weight_copy]
+    assert len(events) == casts

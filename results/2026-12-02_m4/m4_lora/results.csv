@@ -1,0 +1,9 @@
+name,model_name,seq_len,micro_batch,status,phase,step,peak_allocated_bytes,peak_reserved_bytes,step_time_median_s,tokens_per_s_median,mfu,error
+LoRA_a_r1,,,,ok,done,39,7396468736,8034189312,0.09599686199999269,10667.015345062871,0.2799556413698547,
+LoRA_b_r1,,,,ok,done,39,7396468736,8034189312,0.09601770149993172,10664.700197795166,0.27989488036809085,
+LoRA_c_r1,,,,ok,done,39,7396468736,8034189312,0.09598228549998566,10668.635311060305,0.2799981573506739,
+0.6B_s1024_b16x1_LoRA_r1,,,16,ok,done,19,79704983552,79976988672,1.3713774399998329,11947.112094830725,0.31355175940324576,
+1.7B_s1024_b8x1_LoRA_r1,Qwen/Qwen3-1.7B,,8,ok,done,19,60758693888,61215866880,1.343173577000016,6098.988351376646,0.39092169417444833,
+4B_s1024_b2x1_LoRA_r1,Qwen/Qwen3-4B,,2,ok,done,19,39485554688,41087401984,0.7443378760001451,2751.4386490787697,0.4150084926803767,
+4B_s1024_b8x1_LoRA_r1,Qwen/Qwen3-4B,,8,oom,forward,0,,,,,,"OutOfMemoryError: CUDA out of memory. Tried to allocate 4.64 GiB. GPU 0 has a total capacity of 94.97 GiB of which 2.26 GiB is free. Including non-PyTorch memory, this process has 92.71 GiB memory in use. Of the allocated memory 91.04 GiB is allocated by PyTorch, and 1.00 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)"
+4B_s1024_b16x1_LoRAT1T2_r1,Qwen/Qwen3-4B,,16,ok,done,19,53525811200,65349353472,2.9966924429998016,5467.361202939799,0.206164994132335,

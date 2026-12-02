@@ -227,7 +227,7 @@ def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False, gr
         workspace=CUBLAS_WORKSPACE if cuda else 0,
         rounding=shape.rounding_bytes if cuda else 0,
         recompute=recompute,
-        forward_extra=all_cast + (2.5 if bf16 else 2) * logits,
+        forward_extra=(p["cast_cache"] * (e + trainable) if lora_rank else all_cast) + (2.5 if bf16 else 2) * logits,
         accumulated=trainable * p["grad"] + (shape.rounding_bytes if cuda else 0) if grad_accum > 1 else 0,
         state_rounding=2 * shape.rounding_for(1 if optimizer == "adamw8bit" else 4) if cuda_state else 0,
     )

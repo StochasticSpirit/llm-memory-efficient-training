@@ -9,9 +9,10 @@ import matplotlib.pyplot as plt
 
 GIB = 2**30
 ROOT = Path(__file__).resolve().parents[1] / "results"
-M2, M3, OUT = ROOT / "2026-12-01_baseline_oom", ROOT / "2026-12-02_m3", ROOT / "plots"
+M2, M3, M4, OUT = ROOT / "2026-12-01_baseline_oom", ROOT / "2026-12-02_m3", ROOT / "2026-12-02_m4", ROOT / "plots"
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e1e0d9"
 COLOR = {"Baseline": "#2a78d6", "T1": "#eb6834", "T2": "#1baf7a", "T1+T2": "#eda100"}
+ALL = {**COLOR, "T4": "#e87ba4", "T1+T2+T4": "#008300", "LoRA": "#6250d6"}
 MARK = {"Baseline": "o", "T1": "s", "T2": "^", "T1+T2": "D"}
 plt.rcParams.update({"font.size": 11, "axes.edgecolor": "#c3c2b7", "axes.labelcolor": MUTED, "xtick.color": MUTED,
                      "ytick.color": MUTED, "text.color": INK, "figure.facecolor": "#fcfcfb", "axes.facecolor": "#fcfcfb",
@@ -175,6 +176,96 @@ def snapshot():
     save(fig, "7_snapshot_peak")
 
 
+def all_runs():
+    runs = memory_runs()
+    for folder in ("m4_memory", "m4_lora"):
+        for run in (M4 / folder).glob("*_r1"):
+            if run.name.count("_") != 4:
+                continue
+            model, _, batch, technique, _ = run.name.split("_")
+            if "x1" in batch and technique != "LoRAT1T2":
+                runs[model, int(batch[1:].split("x")[0]), technique.replace("T1T2T4", "T1+T2+T4").replace("T1T2", "T1+T2")] = load(run)[0]
+    return runs
+
+
+def all_bars(value, title, unit, name, fmt):
+    runs = all_runs()
+    fig, axes = plt.subplots(1, 3, figsize=(13, 4.4))
+    for ax, (model, batch) in zip(axes, [("0.6B", 16), ("1.7B", 8), ("4B", 2)]):
+        for i, technique in enumerate(ALL):
+            s = runs[model, batch, technique]
+            v = value(s)
+            ax.bar(i, v, width=0.7, color=ALL[technique], edgecolor="#fcfcfb", lw=2)
+            ax.text(i, v, fmt.format(v), ha="center", va="bottom", fontsize=9)
+        ax.set_xticks(range(len(ALL)), list(ALL), rotation=40, ha="right")
+        ax.set_title(f"Qwen3-{model}, {batch} × 1024 tokens", fontsize=11, loc="left")
+        ax.grid(axis="x", visible=False)
+        ax.margins(y=0.12)
+    axes[0].set_ylabel(unit)
+    fig.suptitle(title, x=0.06, ha="left", y=1.0)
+    save(fig, name)
+
+
+def blind_all():
+    import csv
+
+    def error(s):
+        return 100 * (s["prediction_bytes"]["peak"] / s["measured"]["peak_allocated_bytes"] - 1)
+
+    groups = {}
+    for run in (M3 / "m3_memory").glob("*_r1"):
+        t = run.name.split("_")[3].replace("T1T2", "T1+T2 (first model)")
+        s = load(run)[0]
+        old = {r["model"] + str(r["tokens_per_step"]) + r["configuration"]: float(r["predicted_peak_bytes"])
+               for r in csv.DictReader((ROOT / "predictions" / "2026-12-02_t1_t2.csv").open())}
+        model, _, batch, technique, _ = run.name.split("_")
+        p = old[model + str(1024 * int(batch[1:])) + technique.replace("T1T2", "T1+T2")]
+        groups.setdefault(t, []).append(100 * (p / s["measured"]["peak_allocated_bytes"] - 1))
+    for folder in ("m4_memory", "m4_lora"):
+        for run in (M4 / folder).glob("*_r1"):
+            s = load(run)[0]
+            if s["status"] != "ok":
+                continue
+            t = run.name.split("_")[-2].replace("T1T2T4", "T1+T2+T4").replace("LoRAT1T2", "LoRA+T1+T2 (first model)")
+            t = t.replace("T1T2", "T1+T2 (corrected)").replace("LoRA_", "LoRA")
+            if run.name.startswith("LoRA_"):
+                t = "LoRA"
+            groups.setdefault(t, []).append(error(s))
+    order = ["T1", "T2", "T1+T2 (first model)", "T1+T2 (corrected)", "T3", "T4", "T1+T2+T4", "LoRA", "LoRA+T1+T2 (first model)"]
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    for i, t in enumerate(order):
+        failed = "first model" in t
+        ys = groups[t]
+        ax.plot([i] * len(ys), ys, "o", ms=8, mfc="none" if failed else "#2a78d6", mec="#e34948" if failed else "#2a78d6",
+                mew=2)
+        ax.text(i, max(ys) + 0.35, f"n={len(ys)}", ha="center", fontsize=9, color=MUTED)
+    ax.axhline(0, color=MUTED, lw=1)
+    ax.axhspan(-0.5, 0.5, color="#f0efec", zorder=0)
+    ax.set_xticks(range(len(order)), [t.replace(" (", "\n(") for t in order], fontsize=9)
+    ax.set(ylabel="Predicted / measured − 1 (%)", ylim=(-6, 6))
+    ax.set_title("Blind predictions before each GPU session: filled = passed, open red = failed", loc="left")
+    ax.text(len(order) - 0.6, 0.6, "±0.5%", color=MUTED, fontsize=9, ha="right")
+    save(fig, "10_blind_all")
+
+
+def samples():
+    import csv
+    from datetime import datetime
+
+    fig, axes = plt.subplots(2, 1, figsize=(9, 5.2), sharex=True)
+    for name, label, color in (("samples_base", "Baseline (fp32)", COLOR["Baseline"]), ("samples_T1", "T1 (bf16)", COLOR["T1"])):
+        rows = [r for r in csv.reader((M4 / name / "gpu_samples.csv").open()) if r and r[0][0].isdigit()]
+        t0 = datetime.strptime(rows[0][0], "%Y/%m/%d %H:%M:%S.%f")
+        t = [(datetime.strptime(r[0], "%Y/%m/%d %H:%M:%S.%f") - t0).total_seconds() for r in rows]
+        axes[0].plot(t, [float(r[3]) for r in rows], color=color, lw=1.5, label=label)
+        axes[1].plot(t, [float(r[4]) / 1024 for r in rows], color=color, lw=1.5)
+    axes[0].set(ylabel="Power (W)")
+    axes[1].set(ylabel="GPU memory used (GiB)", xlabel="Seconds from the start of the run")
+    axes[0].legend(ncols=2, loc="lower right")
+    axes[0].set_title("60 steps of Qwen3-0.6B, 16 × 1024 tokens: T1 ends in less than half the time", loc="left")
+    save(fig, "11_gpu_samples")
+
+
 def main():
     baseline_memory()
     bars(lambda s: s["measured"]["peak_allocated_bytes"] / GIB, "Peak memory (GiB)", "GiB", "2_peak_memory", "{:.1f}")
@@ -184,6 +275,12 @@ def main():
     kernels()
     loss_curves()
     snapshot()
+    all_bars(lambda s: s["measured"]["peak_allocated_bytes"] / GIB, "Peak memory (GiB), all techniques", "GiB",
+             "8_peak_memory_all", "{:.1f}")
+    all_bars(lambda s: s["measured"]["tokens_per_s_median"], "Throughput (tokens per second), all techniques", "tokens/s",
+             "9_throughput_all", "{:,.0f}")
+    blind_all()
+    samples()
     print(*sorted(p.name for p in OUT.glob("*.png")), sep="\n")
     return 0
 
