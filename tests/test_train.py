@@ -59,7 +59,7 @@ def test_value_types():
         train.load_config(None, ["micro_batch"])
 
 
-@pytest.mark.parametrize("change", [{"lora_rank": 8}, {"parallel": "ddp"}])
+@pytest.mark.parametrize("change", [{"parallel": "ddp"}])
 def test_techniques_are_not_implemented_yet(tiny_cfg, change):
     with pytest.raises(NotImplementedError):
         train.run({**tiny_cfg, **change})

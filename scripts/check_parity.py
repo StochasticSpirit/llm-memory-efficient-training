@@ -12,6 +12,7 @@ KEYS = {
     "T3": {"grad_accum", "micro_batch"},
     "T4": {"optimizer"},
     "TF32": {"allow_tf32"},
+    "LoRA": {"lora_rank", "lora_alpha"},
 }
 IGNORED = {"run_name", "out_dir"}
 

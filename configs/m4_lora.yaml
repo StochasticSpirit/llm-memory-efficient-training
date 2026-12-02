@@ -1,0 +1,12 @@
+name: m4_lora
+base: configs/baseline_fp32.yaml
+common: {max_steps: 40, measure_from: 10, lora_rank: 16, lora_alpha: 32.0}
+runs:
+  - {name: LoRA_a}
+  - {name: LoRA_b}
+  - {name: LoRA_c}
+  - {name: 0.6B_s1024_b16x1_LoRA, max_steps: 20, measure_from: 5, micro_batch: 16}
+  - {name: 1.7B_s1024_b8x1_LoRA, max_steps: 20, measure_from: 5, model_name: Qwen/Qwen3-1.7B, micro_batch: 8}
+  - {name: 4B_s1024_b2x1_LoRA, max_steps: 20, measure_from: 5, model_name: Qwen/Qwen3-4B, micro_batch: 2}
+  - {name: 4B_s1024_b8x1_LoRA, max_steps: 20, measure_from: 5, model_name: Qwen/Qwen3-4B, micro_batch: 8}
+  - {name: 4B_s1024_b16x1_LoRAT1T2, max_steps: 20, measure_from: 5, model_name: Qwen/Qwen3-4B, micro_batch: 16, precision: bf16-autocast, grad_ckpt: true}

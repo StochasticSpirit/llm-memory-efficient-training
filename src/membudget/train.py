@@ -13,6 +13,7 @@ import torch
 import yaml
 
 from membudget import env
+from membudget.lora import apply_lora, lora_params
 from membudget import memory_model as mm
 from membudget.data import batches, load_blocks, read_meta
 from membudget.metrics import JsonlLogger, Timer, flops_per_token, memory_stats, reset_peak, summarize
@@ -47,12 +48,14 @@ DEFAULTS = {
     "optimizer": "adamw",
     "allow_tf32": False,
     "lora_rank": 0,
+    "lora_alpha": 32.0,
     "parallel": "none",
 }
 AT_LEAST_ONE = ("max_steps", "seq_len", "micro_batch", "grad_accum")
+AT_LEAST_ZERO = ("lora_rank",)
 PRECISIONS = ("fp32", "bf16-autocast")
 OPTIMIZERS = ("adamw", "adamw8bit")
-NOT_YET = {"lora_rank": 0, "parallel": "none"}
+NOT_YET = {"parallel": "none"}
 
 
 def check_value(key, value):
@@ -72,6 +75,8 @@ def check_value(key, value):
         raise ValueError(f"precision={value} must be one of {PRECISIONS}")
     if key == "optimizer" and value not in OPTIMIZERS:
         raise ValueError(f"optimizer={value} must be one of {OPTIMIZERS}")
+    if key in AT_LEAST_ZERO and value < 0:
+        raise ValueError(f"{key}={value} must be 0 or more")
     if key in AT_LEAST_ONE and value < 1:
         raise ValueError(f"{key}={value} must be at least 1")
     return value
@@ -132,8 +137,8 @@ def build_optimizer(cfg, model):
     if cfg["optimizer"] == "adamw8bit":
         import bitsandbytes
 
-        return bitsandbytes.optim.AdamW8bit(model.parameters(), **kwargs)
-    return torch.optim.AdamW(model.parameters(), fused=True, **kwargs)
+        return bitsandbytes.optim.AdamW8bit([p for p in model.parameters() if p.requires_grad], **kwargs)
+    return torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], fused=True, **kwargs)
 
 
 def larger_peaks(old, new):
@@ -184,12 +189,15 @@ class Run:
         summary["git_commit"], summary["git_dirty"] = info["git_commit"], info["git_dirty"]
         tokens = cfg["micro_batch"] * cfg["seq_len"] if summary["prediction_has_activations"] else 0
         cuda, ckpt = self.device.type == "cuda", cfg["grad_ckpt"]
-        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt, cfg["grad_accum"])
-        summary["prediction_validated"] = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt, cfg["grad_accum"])
+        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt, cfg["grad_accum"], cfg["lora_rank"])
+        summary["prediction_validated"] = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt, cfg["grad_accum"], cfg["lora_rank"])
         summary["prediction_bytes"] = prediction.as_dict()
         summary["flops_per_token"] = flops_per_token(
             shape.n_params, shape.n_layers, shape.n_heads, shape.head_dim, cfg["seq_len"]
         )
+        summary["trainable_params"] = lora_params(shape, cfg["lora_rank"]) if cfg["lora_rank"] else shape.n_params
+        if cfg["lora_rank"]:
+            summary["flops_per_token"] += 6 * summary["trainable_params"] - 2 * shape.n_params
         summary["peak_tflops"] = env.lookup_peak_tflops(info["device_name"], summary["math_mode"])
         summary["peak_tflops_source"] = env.peak_source(summary["peak_tflops"])
 
@@ -205,6 +213,8 @@ class Run:
         summary["n_params_loaded"] = sum(p.numel() for p in model.parameters())
         if summary["n_params_loaded"] != shape.n_params:
             raise ValueError(f"loaded {summary['n_params_loaded']} parameters, predicted {shape.n_params}")
+        if cfg["lora_rank"]:
+            apply_lora(model, cfg["lora_rank"], cfg["lora_alpha"])
         self.model = model.to(self.device).train()
         if cfg["grad_ckpt"]:
             self.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})

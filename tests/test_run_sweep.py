@@ -196,3 +196,17 @@ def test_m4_lists_are_valid_configs(tmp_path, name, count):
         assert ("T2" in technique) == cfg["grad_ckpt"]
         assert ("T3" in technique) == (cfg["grad_accum"] > 1)
         assert ("T4" in technique) == (cfg["optimizer"] == "adamw8bit")
+
+
+def test_lora_list(tmp_path):
+    from membudget.train import check_implemented, load_config
+
+    sweep = yaml.safe_load((ROOT / "configs" / "m4_lora.yaml").read_text())
+    points = rs.expand(sweep)
+    assert len(points) == len({p["name"] for p in points}) == 8
+    for point in points:
+        cmd = rs.command(sweep, point, tmp_path)
+        cfg = load_config(ROOT / sweep["base"], cmd[cmd.index("--config") + 2:])
+        check_implemented(cfg)
+        assert (cfg["lora_rank"], cfg["lora_alpha"]) == (16, 32.0)
+        assert cfg["max_steps"] == (40 if point["name"].startswith("LoRA_") else 20)

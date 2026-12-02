@@ -1,0 +1,9 @@
+name,predicted_peak_bytes,predicted_peak_gib,phase
+LoRA_a,7406202880,6.898,activations
+LoRA_b,7406202880,6.898,activations
+LoRA_c,7406202880,6.898,activations
+0.6B_s1024_b16x1_LoRA,79905095680,74.417,activations
+1.7B_s1024_b8x1_LoRA,60958773248,56.772,activations
+4B_s1024_b2x1_LoRA,39543986176,36.828,activations
+4B_s1024_b8x1_LoRA,108175390720,100.746,activations
+4B_s1024_b16x1_LoRAT1T2,56130074624.0,52.275,forward

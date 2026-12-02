@@ -2,6 +2,8 @@ from dataclasses import asdict, dataclass
 
 import torch
 
+from membudget.lora import lora_params
+
 GIB = 2**30
 MIB = 2**20
 CUBLAS_WORKSPACE = 64 * MIB
@@ -169,8 +171,15 @@ class Prediction:
         return {k: round(v / GIB, 3) for k, v in self.as_dict().items()}
 
 
-def is_validated(precision, optimizer, grad_ckpt, grad_accum=1):
-    if optimizer != "adamw" or grad_accum != 1:
+def lora_activation_bytes(shape, rank, bf16):
+    q, kv = shape.n_heads * shape.head_dim, shape.n_kv_heads * shape.head_dim
+    if bf16:
+        return shape.activation_bytes_per_token_layer_bf16 - (8 * shape.hidden + 2 * q + 2 * kv) + 14 * rank
+    return shape.activation_bytes_per_token_layer - 4 * (2 * shape.hidden + q + kv) + 28 * rank
+
+
+def is_validated(precision, optimizer, grad_ckpt, grad_accum=1, lora_rank=0):
+    if optimizer != "adamw" or grad_accum != 1 or lora_rank:
         return False
     return precision == "fp32" or not grad_ckpt
 
@@ -182,16 +191,19 @@ def state_bytes(shape, optimizer):
     return 2 * shape.matrix_params + scales + 8 * shape.small_params + 2 * 256 * 4 * shape.n_tensors
 
 
-def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False, grad_ckpt=False, grad_accum=1):
+def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False, grad_ckpt=False, grad_accum=1, lora_rank=0):
     p = PRECISION[precision]
     n, bf16, e = shape.n_params, precision == "bf16-autocast", shape.embed_params
     tied = shape.tied_embeddings
     layer = shape.activation_bytes_per_token_layer_bf16 if bf16 else shape.activation_bytes_per_token_layer
+    trainable = lora_params(shape, lora_rank) if lora_rank else n
+    if lora_rank:
+        layer = lora_activation_bytes(shape, lora_rank, bf16)
     saved = 4 * shape.hidden if grad_ckpt else layer
-    all_cast = p["cast_cache"] * (e + shape.n_layers * shape.layer_matrix_params)
+    all_cast = p["cast_cache"] * (e + shape.n_layers * shape.layer_matrix_params + (trainable if lora_rank else 0))
     outside = (10 if bf16 else 12) * shape.hidden + 12
     logits = tokens * shape.vocab * 4
-    embed_copies = (1 if bf16 else 2) if tied else 0
+    embed_copies = (1 if bf16 else 2) if tied and not lora_rank else 0
     recompute = 0
     if grad_ckpt and tokens:
         recompute = tokens * (layer + 4 * shape.hidden + 2 * shape.intermediate * p["act"])
@@ -200,12 +212,14 @@ def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False, gr
             recompute -= p["grad"] * shape.layer_matrix_params + (0 if tied else p["grad"] * e)
         else:
             recompute += p["grad"] * e
-    cuda_state = optimizer.startswith("adamw") and cuda
+    cuda_state = optimizer.startswith("adamw") and cuda and not lora_rank
+    if lora_rank and optimizer != "adamw":
+        raise NotImplementedError("LoRA is predicted with adamw only")
     return Prediction(
-        weights=n * p["weight"],
-        grads=n * p["grad"],
-        optimizer=state_bytes(shape, optimizer),
-        optimizer_temp=n * OPTIMIZER[optimizer]["temp"],
+        weights=(n + (trainable if lora_rank else 0)) * p["weight"],
+        grads=trainable * p["grad"],
+        optimizer=8 * trainable if lora_rank else state_bytes(shape, optimizer),
+        optimizer_temp=trainable * OPTIMIZER[optimizer]["temp"],
         cast_cache=e * p["cast_cache"] if grad_ckpt else all_cast,
         embed_grad_temp=(embed_copies + (grad_accum > 1)) * e * p["grad"],
         activations=tokens * (shape.n_layers * saved + outside),
@@ -214,7 +228,7 @@ def predict(shape, precision="fp32", optimizer="adamw", tokens=0, cuda=False, gr
         rounding=shape.rounding_bytes if cuda else 0,
         recompute=recompute,
         forward_extra=all_cast + (2.5 if bf16 else 2) * logits,
-        accumulated=n * p["grad"] + (shape.rounding_bytes if cuda else 0) if grad_accum > 1 else 0,
+        accumulated=trainable * p["grad"] + (shape.rounding_bytes if cuda else 0) if grad_accum > 1 else 0,
         state_rounding=2 * shape.rounding_for(1 if optimizer == "adamw8bit" else 4) if cuda_state else 0,
     )
 
