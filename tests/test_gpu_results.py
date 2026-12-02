@@ -61,3 +61,42 @@ def test_m4_prediction_against_gpu(run):
         assert not mm.fits(p, 94.97 * 2**30, 0.67 * 2**30)
         return
     assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.005)
+
+
+M6 = ROOT.parent / "2026-12-02_m6" / "m6_t5"
+M6_RUNS = sorted(p.parent for p in M6.glob("*/summary.json"))
+L4_BYTES, L4_CONTEXT = 22.03 * 2**30, 0.35 * 2**30  # the OOM message: 21.53 GiB in use, 19.97 + 1.21 GiB by PyTorch
+FRAGMENTED = {"1.7B_zero2_T1T2_r1"}  # 1.21 GiB reserved but unallocated at the OOM
+
+
+def test_all_m6_runs_are_present():
+    assert len(M6_RUNS) == 28
+
+
+@pytest.mark.parametrize("run", M6_RUNS, ids=lambda r: r.name)
+def test_m6_prediction_against_gpu(run):
+    import yaml
+
+    from membudget import parallel
+
+    s, cfg = json.loads((run / "summary.json").read_text()), yaml.safe_load((run / "config.yaml").read_text())
+    p = parallel.predict(mm.ModelShape(**s["shape"]), cfg, s["world_size"], cfg["micro_batch"] * cfg["seq_len"], True)
+    if s["status"] == "oom":
+        assert mm.fits(p, L4_BYTES, L4_CONTEXT) == (run.name in FRAGMENTED)
+        return
+    assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.005)
+
+
+@pytest.mark.parametrize("repeat", [1, 2, 3])
+@pytest.mark.parametrize("mode", ["ddp", "zero1", "zero2", "zero3"])
+def test_m6_parity(mode, repeat):
+    import importlib.util
+
+    import yaml
+
+    spec = importlib.util.spec_from_file_location("cp", ROOT.parents[1] / "scripts" / "check_parity.py")
+    cp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cp)
+    rules = yaml.safe_load((ROOT.parents[1] / "configs" / "parity.yaml").read_text())
+    ref, run = cp.load(M6 / f"par_ref_r{repeat}_r1"), cp.load(M6 / f"par_{mode}_r{repeat}_r1")
+    assert cp.compare(ref, run, ["T5"], rules)["result"] == "pass"

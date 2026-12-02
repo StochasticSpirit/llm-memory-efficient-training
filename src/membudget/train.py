@@ -1,6 +1,7 @@
 import argparse
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -364,7 +365,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     code, summary = run(load_config(args.config, args.overrides))
     keys = ("status", "phase", "step", "run_dir", "mfu", "error", "measured")
-    print(json.dumps({k: summary.get(k) for k in keys}, indent=2))
+    if os.environ.get("RANK", "0") == "0":
+        print(json.dumps({k: summary.get(k) for k in keys}, indent=2))
     return code
 
 

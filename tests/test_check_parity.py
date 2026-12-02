@@ -115,3 +115,20 @@ def test_program(tmp_path, capsys):
     assert cp.main([str(tmp_path / "a"), str(tmp_path / "b"), "T2"]) == 0
     assert cp.main([str(tmp_path / "a"), str(tmp_path / "c"), "T2"]) == 1
     assert cp.main([str(tmp_path / "a"), str(tmp_path / "a"), "NOISE"]) == 0
+
+
+def two_gpus(**config):
+    run = make(parallel="ddp", **config)
+    run["summary"]["world_size"] = 2
+    return run
+
+
+def test_two_gpus_equal_one_gpu_with_accumulation_2():
+    ref = make(parallel="none", grad_accum=2)
+    assert cp.group_of(["T5"], RULES) == "same_math"
+    assert cp.compare(ref, two_gpus(), ["T5"], RULES)["result"] == "pass"
+
+
+def test_two_gpus_against_one_gpu_without_accumulation_is_invalid():
+    result = cp.compare(make(parallel="none"), two_gpus(), ["T5"], RULES)
+    assert "the tokens of a step differ" in result["reasons"]

@@ -120,10 +120,12 @@ def predict(shape, cfg, world, tokens_per_rank, cuda):
     mode, n = cfg["parallel"], shape.n_params
     if mode in ("zero1", "zero2", "zero3"):
         p.optimizer //= world
+    if mode in ("ddp", "zero1"):
+        p.accumulated = max(p.accumulated, p.grads)
     if mode in SHARDED:
         p.grads //= world
     if mode == "zero3":
-        p.weights = p.weights // world + 4 * 2 * max(shape.embed_params, shape.layer_matrix_params)
+        p.weights = p.weights // world + 4 * (shape.embed_params + shape.layer_matrix_params)
     if mode == "zero2":
         p.weights = p.weights // world + 4 * n
     return p

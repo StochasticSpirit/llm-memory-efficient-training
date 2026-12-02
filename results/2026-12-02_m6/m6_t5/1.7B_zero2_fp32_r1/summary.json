@@ -1,0 +1,132 @@
+{
+  "status": "oom",
+  "run_dir": "runs/m6_t5/1.7B_zero2_fp32_r1",
+  "prediction_has_activations": true,
+  "instrumented": false,
+  "world_size": 2,
+  "parallel": "zero2",
+  "math_mode": "fp32",
+  "shape": {
+    "n_params": 1720574976,
+    "n_layers": 28,
+    "hidden": 2048,
+    "intermediate": 6144,
+    "n_heads": 16,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "vocab": 151936,
+    "tied_embeddings": true
+  },
+  "device": "NVIDIA L4",
+  "git_commit": "a72eac606ae633be7b5c3a5e956af2ead682a155",
+  "git_dirty": false,
+  "prediction_validated": false,
+  "prediction_bytes": {
+    "weights": 10323449856,
+    "grads": 3441149952,
+    "optimizer": 6882299904,
+    "optimizer_temp": 0,
+    "cast_cache": 0,
+    "embed_grad_temp": 2489319424,
+    "activations": 5667139584,
+    "logits": 1866989568,
+    "workspace": 67108864,
+    "rounding": 1048576,
+    "recompute": 0,
+    "forward_extra": 1244659712,
+    "accumulated": 0,
+    "state_rounding": 2097152,
+    "after_load": 10324498432,
+    "between_steps": 17276004352,
+    "phase_a": 24810133504,
+    "phase_b": 20718202880,
+    "phase_c": 23207522304,
+    "phase_d": 0,
+    "phase_f": 24187803648,
+    "peak": 24810133504
+  },
+  "flops_per_token": 11028092928,
+  "trainable_params": 1720574976,
+  "peak_tflops": 30.3,
+  "peak_tflops_source": "datasheet",
+  "data_meta": {
+    "tokenizer": "Qwen/Qwen3-0.6B",
+    "dataset": "openai/gsm8k",
+    "subset": "main",
+    "split": "train",
+    "n_examples": 7473,
+    "n_tokens": 1390694,
+    "max_token_id": 151645,
+    "vocab_size": 151669,
+    "eos_token_id": 151645,
+    "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+  },
+  "n_params_loaded": 1720574976,
+  "model_revision": "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+  "mem_after_load": {
+    "allocated": 3441689600,
+    "peak_allocated": 6984022016,
+    "reserved": 7721713664,
+    "peak_reserved": 7721713664,
+    "alloc_retries": 0
+  },
+  "mem_after_load_by_rank": [
+    {
+      "allocated": 3441689600,
+      "peak_allocated": 6984022016,
+      "reserved": 7721713664,
+      "peak_reserved": 7721713664,
+      "alloc_retries": 0
+    },
+    {
+      "allocated": 3441689600,
+      "peak_allocated": 6984022016,
+      "reserved": 7721713664,
+      "peak_reserved": 7721713664,
+      "alloc_retries": 0
+    }
+  ],
+  "mem_after_first_step": {
+    "allocated": 10342273024,
+    "peak_allocated": 10342275584,
+    "reserved": 13925089280,
+    "peak_reserved": 13925089280,
+    "alloc_retries": 1
+  },
+  "mem_after_first_step_by_rank": [
+    {
+      "allocated": 10342273024,
+      "peak_allocated": 10342275584,
+      "reserved": 13925089280,
+      "peak_reserved": 13925089280,
+      "alloc_retries": 1
+    },
+    {
+      "allocated": 10342273024,
+      "peak_allocated": 10342275584,
+      "reserved": 13925089280,
+      "peak_reserved": 13925089280,
+      "alloc_retries": 1
+    }
+  ],
+  "mem_at_oom": {
+    "allocated": 22977565696,
+    "peak_allocated": 22977565696,
+    "reserved": 23228055552,
+    "peak_reserved": 23267901440,
+    "alloc_retries": 4
+  },
+  "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 48.00 MiB. GPU 0 has a total capacity of 22.03 GiB of which 43.12 MiB is free. Including non-PyTorch memory, this process has 21.98 GiB memory in use. Of the allocated memory 21.40 GiB is allocated by PyTorch, and 238.89 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)",
+  "traceback": "Traceback (most recent call last):\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 336, in execute\n    self.loop(prof)\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 284, in loop\n    loss, norm, seconds, phase_mem, phase_time = self.train_step(micro_batches)\n                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 263, in train_step\n    loss = self.model(input_ids=x, labels=x, use_cache=False).loss / k\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1889, in _call_impl\n    return inner()\n           ^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1837, in inner\n    result = forward_call(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/utils/generic.py\", line 943, in wrapper\n    output = func(self, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 469, in forward\n    outputs: BaseModelOutputWithPast = self.model(\n                                       ^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/utils/generic.py\", line 1081, in wrapper\n    output = func(self, *args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/utils/output_capturing.py\", line 287, in wrapper\n    outputs = func(self, *args, **kwargs)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/models/qwen3/modeling_qwen3.py\", line 405, in forward\n    hidden_states = decoder_layer(\n                    ^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/transformers/modeling_layers.py\", line 111, in __call__\n    return super().__call__(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1889, in _call_impl\n    return inner()\n           ^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1816, in inner\n    args_kwargs_result = hook(self, args, kwargs)  # type: ignore[misc]\n                         ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_common.py\", line 30, in wrapper\n    return torch._dynamo.disable(\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/_dynamo/eval_frame.py\", line 1548, in _fn\n    return fn(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_state.py\", line 317, in _pre_forward\n    args, kwargs = fsdp_param_group.pre_forward(module, args, kwargs)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_param_group.py\", line 563, in pre_forward\n    self.wait_for_unshard()\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_common.py\", line 43, in wrapper\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_param_group.py\", line 473, in wait_for_unshard\n    foreach_all_gather_copy_out(\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py\", line 124, in decorate_context\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_collectives.py\", line 463, in foreach_all_gather_copy_out\n    fsdp_param.alloc_all_gather_outputs()\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_param.py\", line 1042, in alloc_all_gather_outputs\n    alloc_storage(tensor)\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/distributed/fsdp/_fully_shard/_fsdp_param.py\", line 1303, in alloc_storage\n    storage.resize_(size)\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 48.00 MiB. GPU 0 has a total capacity of 22.03 GiB of which 43.12 MiB is free. Including non-PyTorch memory, this process has 21.98 GiB memory in use. Of the allocated memory 21.40 GiB is allocated by PyTorch, and 238.89 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)\n",
+  "phase": "forward",
+  "step": 1,
+  "measured": {
+    "steps": 1,
+    "measured_steps": 0,
+    "final_loss": 1.4626544117927551,
+    "peak_allocated_bytes": 17887246336,
+    "peak_reserved_bytes": 23234347008,
+    "alloc_retries": 1
+  },
+  "prediction_error": 0.3870292295392024
+}

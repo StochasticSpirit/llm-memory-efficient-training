@@ -13,6 +13,7 @@ KEYS = {
     "T4": {"optimizer"},
     "TF32": {"allow_tf32"},
     "LoRA": {"lora_rank", "lora_alpha"},
+    "T5": {"parallel", "grad_accum"},
 }
 IGNORED = {"run_name", "out_dir"}
 
@@ -43,7 +44,7 @@ def invalid_reasons(ref, run, techniques, rules):
             reasons.append(f"{key} differs")
     if (ref["summary"]["data_meta"] or {}).get("sha256") != (run["summary"]["data_meta"] or {}).get("sha256"):
         reasons.append("the data differs")
-    if a["micro_batch"] * a["grad_accum"] != b["micro_batch"] * b["grad_accum"]:
+    if rows_of_step(ref) != rows_of_step(run):
         reasons.append("the tokens of a step differ")
     for name, r in (("reference", ref), ("technique", run)):
         if r["summary"]["status"] != "ok":
@@ -56,6 +57,10 @@ def invalid_reasons(ref, run, techniques, rules):
         if len(r["records"]) != rules["max_steps"]:
             reasons.append(f"the {name} run has {len(r['records'])} steps")
     return reasons
+
+
+def rows_of_step(r):
+    return r["config"]["micro_batch"] * r["config"]["grad_accum"] * (r["summary"].get("world_size") or 1)
 
 
 def percent(new, old):

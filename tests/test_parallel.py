@@ -78,8 +78,31 @@ def test_static_bytes_per_parameter(mode, weights, grads, state):
     p = parallel.predict(shape_06(), {"parallel": mode, "precision": "fp32", "grad_ckpt": False, "grad_accum": 1}, 2, 0, False)
     assert p.grads == grads * N_06
     assert p.optimizer == state * N_06
-    extra = {"zero2": 4 * N_06, "zero3": 8 * max(shape_06().embed_params, shape_06().layer_matrix_params)}.get(mode, 0)
+    extra = {"zero2": 4 * N_06, "zero3": 4 * (shape_06().embed_params + shape_06().layer_matrix_params)}.get(mode, 0)
     assert p.weights == weights * N_06 + extra
+    assert p.accumulated == (4 * N_06 if mode in ("ddp", "zero1") else 0)
+
+
+@pytest.mark.parametrize("accum", [1, 2])
+def test_ddp_buckets_are_counted_once(accum):
+    cfg = {"parallel": "ddp", "precision": "fp32", "grad_ckpt": False, "grad_accum": accum}
+    p = parallel.predict(shape_06(), cfg, 2, 2048, True)
+    one = mm.predict(shape_06(), "fp32", "adamw", 2048, True, False, accum)
+    assert p.accumulated == max(one.accumulated, 4 * N_06)
+    assert p.phase_a == one.phase_a + p.accumulated - one.accumulated
+
+
+T5_MEASURED = {  # peak_allocated_bytes of the 2x L4 runs, 2 Dec 2026
+    ("ddp", 1): 14966192128, ("zero1", 1): 12583252480, ("zero2", 1): 11388533760,
+    ("zero3", 1): 9690116096, ("ddp", 2): 20373980160, ("zero3", 2): 15098781696,
+}
+
+
+@pytest.mark.parametrize("mode, rows", T5_MEASURED)
+def test_corrected_rules_agree_with_the_l4_runs(mode, rows):
+    cfg = {"parallel": mode, "precision": "fp32", "grad_ckpt": False, "grad_accum": 1}
+    p = parallel.predict(shape_06(), cfg, 2, rows * 1024, True)  # seq_len 1024
+    assert abs(p.peak / T5_MEASURED[(mode, rows)] - 1) < 0.005
 
 
 def bench_worker(rank, port, out):
