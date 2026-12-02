@@ -228,3 +228,30 @@ def test_m5_boundary_list(tmp_path):
         assert cfg["model_name"] == "Qwen/Qwen3-4B" and cfg["max_steps"] == 10
         assert point["name"][:-3] in predicted
     assert sorted(predicted.values()) == ["fits"] * 8 + ["oom"] * 8
+
+
+def test_two_process_points_start_torchrun(tmp_path):
+    sweep = {"name": "t", "base": "b.yaml", "runs": [{"name": "z", "nproc": 2, "parallel": "zero3"}, {"name": "one"}]}
+    points = rs.expand(sweep)
+    two, one = rs.command(sweep, points[0], tmp_path), rs.command(sweep, points[1], tmp_path)
+    assert two[1:6] == ["-m", "torch.distributed.run", "--standalone", "--nproc_per_node=2", "-m"]
+    assert "membudget.train" in two and not any(c.startswith("nproc=") for c in two)
+    assert one[1:3] == ["-m", "membudget.train"]
+
+
+def test_t5_list(tmp_path):
+    import csv
+
+    from membudget.train import check_implemented, load_config
+
+    sweep = yaml.safe_load((ROOT / "configs" / "m6_t5.yaml").read_text())
+    points = rs.expand(sweep)
+    predicted = {r["name"] for r in csv.DictReader((ROOT / "results/predictions/2026-12-02_t5.csv").open())}
+    assert len(points) == len(predicted) == 28
+    for point in points:
+        cmd = rs.command(sweep, point, tmp_path)
+        cfg = load_config(ROOT / sweep["base"], cmd[cmd.index("--config") + 2:])
+        check_implemented(cfg)
+        assert point["name"][:-3] in predicted
+        assert (point["nproc"] == 2) == (cfg["parallel"] != "none")
+        assert point["nproc"] * cfg["micro_batch"] * cfg["grad_accum"] in (1, 2, 4)

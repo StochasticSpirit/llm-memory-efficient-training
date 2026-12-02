@@ -12,7 +12,7 @@ import numpy as np
 import torch
 import yaml
 
-from membudget import env
+from membudget import env, parallel
 from membudget.lora import apply_lora, lora_params
 from membudget import memory_model as mm
 from membudget.data import batches, load_blocks, read_meta
@@ -55,7 +55,7 @@ AT_LEAST_ONE = ("max_steps", "seq_len", "micro_batch", "grad_accum")
 AT_LEAST_ZERO = ("lora_rank",)
 PRECISIONS = ("fp32", "bf16-autocast")
 OPTIMIZERS = ("adamw", "adamw8bit")
-NOT_YET = {"parallel": "none"}
+NOT_YET = {}
 
 
 def check_value(key, value):
@@ -73,6 +73,8 @@ def check_value(key, value):
         raise TypeError(f"{key}={value!r} must be {type(default).__name__}")
     if key == "precision" and value not in PRECISIONS:
         raise ValueError(f"precision={value} must be one of {PRECISIONS}")
+    if key == "parallel" and value not in parallel.MODES:
+        raise ValueError(f"parallel={value} must be one of {parallel.MODES}")
     if key == "optimizer" and value not in OPTIMIZERS:
         raise ValueError(f"optimizer={value} must be one of {OPTIMIZERS}")
     if key in AT_LEAST_ZERO and value < 0:
@@ -94,6 +96,9 @@ def load_config(path=None, overrides=()):
 
 def check_implemented(cfg):
     todo = [f"{k}={cfg[k]}" for k, only in NOT_YET.items() if cfg[k] != only]
+    if cfg["parallel"] != "none":
+        todo += [f"{k} with parallel" for k in ("profile", "mem_snapshot", "lora_rank") if cfg[k]]
+        todo += ["optimizer=adamw8bit with parallel"] if cfg["optimizer"] != "adamw" else []
     if todo:
         raise NotImplementedError("not implemented yet: " + ", ".join(todo))
 
@@ -138,7 +143,7 @@ def build_optimizer(cfg, model):
         import bitsandbytes
 
         return bitsandbytes.optim.AdamW8bit([p for p in model.parameters() if p.requires_grad], **kwargs)
-    return torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], fused=True, **kwargs)
+    return parallel.optimizer(cfg, [p for p in model.parameters() if p.requires_grad], kwargs)
 
 
 def larger_peaks(old, new):
@@ -162,19 +167,22 @@ def is_oom(error):
 class Run:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.device = pick_device(cfg["device"])
+        self.rank, self.world, device = parallel.setup(cfg)
+        self.device = device or pick_device(cfg["device"])
         self.phase, self.step = "setup", -1
         self.records = []
-        self.out = make_run_dir(cfg)
-        self.logger = JsonlLogger(self.out / "metrics.jsonl")
+        self.out = Path(parallel.broadcast(str(make_run_dir(cfg)) if self.rank == 0 else None))
+        self.logger = JsonlLogger(self.out / "metrics.jsonl") if self.rank == 0 else None
         self.summary = {"status": None, "run_dir": str(self.out), "prediction_has_activations": cfg["attn_implementation"] == "sdpa"}
         self.summary["instrumented"] = cfg["profile"] or cfg["mem_snapshot"] or cfg["nvtx"] or cfg["gpu_samples"]
+        self.summary["world_size"], self.summary["parallel"] = self.world, cfg["parallel"]
 
     def setup(self):
         cfg, summary = self.cfg, self.summary
-        (self.out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         info = env.collect()
-        (self.out / "env.json").write_text(json.dumps(info, indent=2))
+        if self.rank == 0:
+            (self.out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+            (self.out / "env.json").write_text(json.dumps(info, indent=2))
 
         random.seed(cfg["seed"])
         np.random.seed(cfg["seed"])
@@ -189,8 +197,12 @@ class Run:
         summary["git_commit"], summary["git_dirty"] = info["git_commit"], info["git_dirty"]
         tokens = cfg["micro_batch"] * cfg["seq_len"] if summary["prediction_has_activations"] else 0
         cuda, ckpt = self.device.type == "cuda", cfg["grad_ckpt"]
-        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt, cfg["grad_accum"], cfg["lora_rank"])
-        summary["prediction_validated"] = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt, cfg["grad_accum"], cfg["lora_rank"])
+        if cfg["parallel"] == "none":
+            prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt, cfg["grad_accum"], cfg["lora_rank"])
+        else:
+            prediction = parallel.predict(shape, cfg, self.world, tokens, cuda)
+        validated = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt, cfg["grad_accum"], cfg["lora_rank"])
+        summary["prediction_validated"] = validated and cfg["parallel"] == "none"
         summary["prediction_bytes"] = prediction.as_dict()
         summary["flops_per_token"] = flops_per_token(
             shape.n_params, shape.n_layers, shape.n_heads, shape.head_dim, cfg["seq_len"]
@@ -206,7 +218,7 @@ class Run:
         if int(blocks.max()) >= shape.vocab:
             raise ValueError(f"token ID {int(blocks.max())} is not in the vocabulary of {shape.vocab}")
         summary["data_meta"] = read_meta(cfg["data_path"])
-        self.batches = batches(blocks, cfg["micro_batch"], cfg["seed"])
+        self.batches = batches(blocks, cfg["micro_batch"] * self.world, cfg["seed"])
 
         self.phase = "load"
         model = build_model(cfg, model_config)
@@ -218,8 +230,10 @@ class Run:
         self.model = model.to(self.device).train()
         if cfg["grad_ckpt"]:
             self.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        self.model = parallel.wrap(self.model, cfg, self.device)
         summary["model_revision"] = env.model_revision(cfg["model_name"])
         summary["mem_after_load"] = memory_stats(self.device)
+        summary["mem_after_load_by_rank"] = parallel.gather(summary["mem_after_load"])
 
         self.phase = "optimizer_init"
         self.opt = build_optimizer(cfg, self.model)
@@ -243,11 +257,12 @@ class Run:
         self.phase_mem, self.phase_time, losses, k = {}, {}, [], len(micro_batches)
         reset_peak(self.device)
         with Timer(self.device) as t:
-            for x in micro_batches:
-                with self.in_phase("forward"), self.autocast():
-                    loss = self.model(input_ids=x, labels=x, use_cache=False).loss / k
-                with self.in_phase("backward"):
-                    loss.backward()
+            for i, x in enumerate(micro_batches):
+                with parallel.gradient_sync(self.model, self.cfg, i == k - 1):
+                    with self.in_phase("forward"), self.autocast():
+                        loss = self.model(input_ids=x, labels=x, use_cache=False).loss / k
+                    with self.in_phase("backward"):
+                        loss.backward()
                 losses.append(loss.detach())
                 del loss
             with self.in_phase("clip"):
@@ -255,17 +270,20 @@ class Run:
             with self.in_phase("optimizer_step"):
                 self.opt.step()
                 self.opt.zero_grad(set_to_none=True)
+        parallel.enable_sync(self.model, self.cfg)
         self.phase = "log"
-        return sum(x.item() for x in losses), norm.item(), t.seconds, self.phase_mem, self.phase_time
+        loss = parallel.mean(sum(x.item() for x in losses))
+        return loss, parallel.local(norm).item(), parallel.maximum(t.seconds), self.phase_mem, self.phase_time
 
     def loop(self, prof=None):
         for self.step in range(self.cfg["max_steps"]):
             epoch, micro_batches = None, []
             for _ in range(self.cfg["grad_accum"]):
                 epoch, x = next(self.batches)
-                micro_batches.append(x.to(self.device))
+                micro_batches.append(parallel.my_rows(x, self.rank, self.world).to(self.device))
             loss, norm, seconds, phase_mem, phase_time = self.train_step(micro_batches)
-            tokens = sum(x.numel() for x in micro_batches)
+            tokens = sum(x.numel() for x in micro_batches) * self.world
+            ranks = parallel.gather(merge_peaks(phase_mem))
             record = {
                 "step": self.step,
                 "epoch": epoch,
@@ -274,15 +292,19 @@ class Run:
                 "step_time_s": seconds,
                 "tokens": tokens,
                 "tokens_per_s": tokens / seconds,
-                "mem": merge_peaks(phase_mem),
+                "mem": merge_peaks(dict(enumerate(ranks))),
                 "phase_peak_allocated": {k: m["peak_allocated"] for k, m in phase_mem.items()},
             }
+            if self.world > 1:
+                record["peak_allocated_by_rank"] = [m["peak_allocated"] for m in ranks]
             if phase_time:
                 record["phase_time_s"] = phase_time
             self.records.append(record)
-            self.logger.log(record)
+            if self.logger:
+                self.logger.log(record)
             if self.step == 0:
                 self.summary["mem_after_first_step"] = memory_stats(self.device)
+                self.summary["mem_after_first_step_by_rank"] = parallel.gather(self.summary["mem_after_first_step"])
             if not (math.isfinite(loss) and math.isfinite(norm)):
                 raise FloatingPointError(f"loss {loss} or gradient norm {norm} is not finite")
             if prof:
@@ -298,10 +320,11 @@ class Run:
             summary["prediction_error"] = summary["prediction_bytes"]["peak"] / peak - 1
         speed = summary["measured"].get("tokens_per_s_median")
         if speed and summary.get("peak_tflops"):
-            summary["mfu"] = summary["flops_per_token"] * speed / (summary["peak_tflops"] * 1e12)
+            summary["mfu"] = summary["flops_per_token"] * speed / (summary["peak_tflops"] * 1e12 * self.world)
             fpt, recomputed = summary["flops_per_token"], 2 * summary["shape"]["n_params"] * self.cfg["grad_ckpt"]
             summary["hfu"] = summary["mfu"] * ((fpt + recomputed) / fpt)
-        (self.out / "summary.json").write_text(json.dumps(summary, indent=2))
+        if self.rank == 0:
+            (self.out / "summary.json").write_text(json.dumps(summary, indent=2))
 
     def execute(self):
         code = EXIT_ERROR
@@ -320,8 +343,10 @@ class Run:
             self.summary["error"] = f"{type(e).__name__}: {e}"[:1000]
             self.summary["traceback"] = traceback.format_exc()
         finally:
-            self.logger.close()
+            if self.logger:
+                self.logger.close()
             self.finish()
+            parallel.teardown()
         return code, self.summary
 
 

@@ -1,0 +1,33 @@
+name: m6_t5
+base: configs/baseline_fp32.yaml
+common: {device: cuda}
+repeats: 1
+runs:
+  - {name: par_ref_r1, model_name: Qwen/Qwen3-0.6B, nproc: 1, parallel: none, micro_batch: 1, grad_accum: 2, max_steps: 40, measure_from: 10}
+  - {name: par_ddp_r1, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: ddp, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero1_r1, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero1, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero2_r1, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero2, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero3_r1, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero3, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_ref_r2, model_name: Qwen/Qwen3-0.6B, nproc: 1, parallel: none, micro_batch: 1, grad_accum: 2, max_steps: 40, measure_from: 10}
+  - {name: par_ddp_r2, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: ddp, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero1_r2, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero1, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero2_r2, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero2, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero3_r2, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero3, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_ref_r3, model_name: Qwen/Qwen3-0.6B, nproc: 1, parallel: none, micro_batch: 1, grad_accum: 2, max_steps: 40, measure_from: 10}
+  - {name: par_ddp_r3, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: ddp, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero1_r3, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero1, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero2_r3, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero2, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: par_zero3_r3, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero3, micro_batch: 1, grad_accum: 1, max_steps: 40, measure_from: 10}
+  - {name: 1.7B_p1_fp32, model_name: Qwen/Qwen3-1.7B, nproc: 1, parallel: none, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 1.7B_ddp_fp32, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: ddp, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 1.7B_zero1_fp32, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: zero1, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 1.7B_zero2_fp32, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: zero2, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 1.7B_zero3_fp32, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: zero3, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 1.7B_p1_T1T2, model_name: Qwen/Qwen3-1.7B, nproc: 1, parallel: none, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 1.7B_ddp_T1T2, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: ddp, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 1.7B_zero1_T1T2, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: zero1, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 1.7B_zero2_T1T2, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: zero2, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 1.7B_zero3_T1T2, model_name: Qwen/Qwen3-1.7B, nproc: 2, parallel: zero3, micro_batch: 1, grad_accum: 1, max_steps: 20, measure_from: 5, precision: bf16-autocast, grad_ckpt: true}
+  - {name: 0.6B_p1_b2, model_name: Qwen/Qwen3-0.6B, nproc: 1, parallel: none, micro_batch: 2, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 0.6B_ddp_b2, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: ddp, micro_batch: 2, grad_accum: 1, max_steps: 20, measure_from: 5}
+  - {name: 0.6B_zero3_b2, model_name: Qwen/Qwen3-0.6B, nproc: 2, parallel: zero3, micro_batch: 2, grad_accum: 1, max_steps: 20, measure_from: 5}

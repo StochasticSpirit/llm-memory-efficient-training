@@ -34,7 +34,9 @@ def expand(sweep):
 
 def command(sweep, point, out_dir):
     cmd = [sys.executable, "-m", "membudget.train", "--config", sweep["base"]]
-    cmd += [f"{k}={json.dumps(v)}" for k, v in point.items() if k not in ("name", "line")]
+    if point.get("nproc", 1) > 1:
+        cmd[1:3] = ["-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={point['nproc']}", "-m", "membudget.train"]
+    cmd += [f"{k}={json.dumps(v)}" for k, v in point.items() if k not in ("name", "line", "nproc")]
     return cmd + [f"run_name={point['name']}", f"out_dir={out_dir}"]
 
 

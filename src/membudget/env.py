@@ -68,5 +68,6 @@ def collect():
         info["device_name"] = props.name
         info["total_memory_bytes"] = props.total_memory
         info["compute_capability"] = f"{props.major}.{props.minor}"
-        info["driver"] = command(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
+        info["driver"] = (command(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]) or "").split("\n")[0] or None
+        info["device_count"] = torch.cuda.device_count()
     return info

@@ -59,10 +59,21 @@ def test_value_types():
         train.load_config(None, ["micro_batch"])
 
 
-@pytest.mark.parametrize("change", [{"parallel": "ddp"}])
-def test_techniques_are_not_implemented_yet(tiny_cfg, change):
+def test_parallel_needs_torchrun(tiny_cfg, monkeypatch):
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    with pytest.raises(RuntimeError):
+        train.run({**tiny_cfg, "parallel": "ddp"})
+
+
+@pytest.mark.parametrize("change", [{"profile": True}, {"mem_snapshot": True}, {"lora_rank": 4}, {"optimizer": "adamw8bit"}])
+def test_combinations_with_parallel_are_refused(tiny_cfg, change):
     with pytest.raises(NotImplementedError):
-        train.run({**tiny_cfg, **change})
+        train.run({**tiny_cfg, "parallel": "zero3", **change})
+
+
+def test_unknown_parallel_mode_is_refused():
+    with pytest.raises(ValueError):
+        train.load_config(None, ["parallel=zero4"])
 
 
 def test_same_run_name_keeps_first_result(tiny_cfg):
