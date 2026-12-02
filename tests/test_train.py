@@ -258,6 +258,10 @@ def test_peak_tflops_lookup():
     assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "fp32") == 120.0
     assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Server Edition", "bf16") == 480.0
     assert env.lookup_peak_tflops("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", "fp32") is None
+    assert env.lookup_peak_tflops("NVIDIA L4", "fp32") == 30.3
+    assert env.lookup_peak_tflops("NVIDIA L4", "bf16") == 121.0
+    assert env.lookup_peak_tflops("NVIDIA L40S", "fp32") is None
+    assert env.lookup_peak_tflops("RTX PRO 6000 Blackwell Server Edition", "fp32") is None
 
 
 def test_the_derived_peak_is_labelled(tiny_cfg, monkeypatch):
