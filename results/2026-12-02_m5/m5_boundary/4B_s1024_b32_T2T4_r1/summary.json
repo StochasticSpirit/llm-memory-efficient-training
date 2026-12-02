@@ -1,0 +1,118 @@
+{
+  "status": "oom",
+  "run_dir": "runs/m5_boundary/4B_s1024_b32_T2T4_r1",
+  "prediction_has_activations": true,
+  "instrumented": false,
+  "world_size": 1,
+  "parallel": "none",
+  "math_mode": "fp32",
+  "shape": {
+    "n_params": 4022468096,
+    "n_layers": 36,
+    "hidden": 2560,
+    "intermediate": 9728,
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "vocab": 151936,
+    "tied_embeddings": true
+  },
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "git_commit": "48cc0eb72bb97f65da2f764cda5c6c31ca3ded25",
+  "git_dirty": false,
+  "prediction_validated": false,
+  "prediction_bytes": {
+    "weights": 16089872384,
+    "grads": 16089872384,
+    "optimizer": 8172623872,
+    "optimizer_temp": 0,
+    "cast_cache": 0,
+    "embed_grad_temp": 3111649280,
+    "activations": 13086621696,
+    "logits": 59743666176,
+    "workspace": 67108864,
+    "rounding": 113508352,
+    "recompute": 12389187584,
+    "forward_extra": 39829110784,
+    "accumulated": 0,
+    "state_rounding": 56623104,
+    "after_load": 16203380736,
+    "between_steps": 24499736576,
+    "phase_a": 97330024448,
+    "phase_b": 40703117312,
+    "phase_c": 43814766592,
+    "phase_d": 53092304896,
+    "phase_f": 77415469056,
+    "peak": 97330024448
+  },
+  "flops_per_token": 25946747904,
+  "trainable_params": 4022468096,
+  "peak_tflops": 120.0,
+  "peak_tflops_source": "datasheet",
+  "data_meta": {
+    "tokenizer": "Qwen/Qwen3-0.6B",
+    "dataset": "openai/gsm8k",
+    "subset": "main",
+    "split": "train",
+    "n_examples": 7473,
+    "n_tokens": 1390694,
+    "max_token_id": 151645,
+    "vocab_size": 151669,
+    "eos_token_id": 151645,
+    "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+  },
+  "n_params_loaded": 4022468096,
+  "model_revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+  "mem_after_load": {
+    "allocated": 16203381760,
+    "peak_allocated": 16203381760,
+    "reserved": 16204693504,
+    "peak_reserved": 16204693504,
+    "alloc_retries": 0
+  },
+  "mem_after_load_by_rank": [
+    {
+      "allocated": 16203381760,
+      "peak_allocated": 16203381760,
+      "reserved": 16204693504,
+      "peak_reserved": 16204693504,
+      "alloc_retries": 0
+    }
+  ],
+  "mem_after_first_step": {
+    "allocated": 24468157440,
+    "peak_allocated": 24468158464,
+    "reserved": 97605648384,
+    "peak_reserved": 97605648384,
+    "alloc_retries": 0
+  },
+  "mem_after_first_step_by_rank": [
+    {
+      "allocated": 24468157440,
+      "peak_allocated": 24468158464,
+      "reserved": 97605648384,
+      "peak_reserved": 97605648384,
+      "alloc_retries": 0
+    }
+  ],
+  "mem_at_oom": {
+    "allocated": 57470130176,
+    "peak_allocated": 77384948736,
+    "reserved": 97609842688,
+    "peak_reserved": 97611939840,
+    "alloc_retries": 1
+  },
+  "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 18.55 GiB. GPU 0 has a total capacity of 94.97 GiB of which 3.38 GiB is free. Including non-PyTorch memory, this process has 91.58 GiB memory in use. Of the allocated memory 72.07 GiB is allocated by PyTorch, and 18.84 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)",
+  "traceback": "Traceback (most recent call last):\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 337, in execute\n    self.loop(prof)\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 285, in loop\n    loss, norm, seconds, phase_mem, phase_time = self.train_step(micro_batches)\n                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/ubuntu/llm-memory-efficient-training/src/membudget/train.py\", line 266, in train_step\n    loss.backward()\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/_tensor.py\", line 623, in backward\n    torch.autograd.backward(\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/autograd/__init__.py\", line 395, in backward\n    _engine_run_backward(\n  File \"/home/ubuntu/llm-memory-efficient-training/.venv/lib/python3.12/site-packages/torch/autograd/graph.py\", line 1072, in _engine_run_backward\n    return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 18.55 GiB. GPU 0 has a total capacity of 94.97 GiB of which 3.38 GiB is free. Including non-PyTorch memory, this process has 91.58 GiB memory in use. Of the allocated memory 72.07 GiB is allocated by PyTorch, and 18.84 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)\n",
+  "phase": "backward",
+  "step": 1,
+  "measured": {
+    "steps": 1,
+    "measured_steps": 0,
+    "final_loss": 1.2668507099151611,
+    "peak_allocated_bytes": 89068281856,
+    "peak_reserved_bytes": 97605648384,
+    "alloc_retries": 0
+  },
+  "prediction_error": 0.09275740386860787
+}

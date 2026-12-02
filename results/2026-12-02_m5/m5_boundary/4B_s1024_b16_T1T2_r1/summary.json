@@ -1,0 +1,115 @@
+{
+  "status": "ok",
+  "run_dir": "runs/m5_boundary/4B_s1024_b16_T1T2_r1",
+  "prediction_has_activations": true,
+  "instrumented": false,
+  "world_size": 1,
+  "parallel": "none",
+  "math_mode": "bf16",
+  "shape": {
+    "n_params": 4022468096,
+    "n_layers": 36,
+    "hidden": 2560,
+    "intermediate": 9728,
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "vocab": 151936,
+    "tied_embeddings": true
+  },
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "git_commit": "48cc0eb72bb97f65da2f764cda5c6c31ca3ded25",
+  "git_dirty": false,
+  "prediction_validated": false,
+  "prediction_bytes": {
+    "weights": 16089872384,
+    "grads": 16089872384,
+    "optimizer": 32179744768,
+    "optimizer_temp": 0,
+    "cast_cache": 777912320,
+    "embed_grad_temp": 1555824640,
+    "activations": 6459424768,
+    "logits": 29871833088,
+    "workspace": 67108864,
+    "rounding": 113508352,
+    "recompute": 3862560768,
+    "forward_extra": 32937738240.0,
+    "accumulated": 0,
+    "state_rounding": 227016704,
+    "after_load": 16203380736,
+    "between_steps": 48677251072,
+    "phase_a": 85786421248,
+    "phase_b": 64880631808,
+    "phase_c": 66436456448,
+    "phase_d": 68743192576,
+    "phase_f": 88074414080.0,
+    "peak": 88074414080.0
+  },
+  "flops_per_token": 25946747904,
+  "trainable_params": 4022468096,
+  "peak_tflops": 480.0,
+  "peak_tflops_source": "derived",
+  "data_meta": {
+    "tokenizer": "Qwen/Qwen3-0.6B",
+    "dataset": "openai/gsm8k",
+    "subset": "main",
+    "split": "train",
+    "n_examples": 7473,
+    "n_tokens": 1390694,
+    "max_token_id": 151645,
+    "vocab_size": 151669,
+    "eos_token_id": 151645,
+    "sha256": "a19efc308f77c27d61887c4767a25fb3bceb87b543beb05d7c75faceff20bc56"
+  },
+  "n_params_loaded": 4022468096,
+  "model_revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+  "mem_after_load": {
+    "allocated": 16203381760,
+    "peak_allocated": 16203381760,
+    "reserved": 16204693504,
+    "peak_reserved": 16204693504,
+    "alloc_retries": 0
+  },
+  "mem_after_load_by_rank": [
+    {
+      "allocated": 16203381760,
+      "peak_allocated": 16203381760,
+      "reserved": 16204693504,
+      "peak_reserved": 16204693504,
+      "alloc_retries": 0
+    }
+  ],
+  "mem_after_first_step": {
+    "allocated": 48451618816,
+    "peak_allocated": 48451619840,
+    "reserved": 67557654528,
+    "peak_reserved": 67557654528,
+    "alloc_retries": 0
+  },
+  "mem_after_first_step_by_rank": [
+    {
+      "allocated": 48451618816,
+      "peak_allocated": 48451619840,
+      "reserved": 67557654528,
+      "peak_reserved": 67557654528,
+      "alloc_retries": 0
+    }
+  ],
+  "phase": "done",
+  "step": 9,
+  "measured": {
+    "steps": 10,
+    "measured_steps": 7,
+    "final_loss": 0.7399754524230957,
+    "step_time_median_s": 2.8215765800000554,
+    "step_time_iqr_s": 0.001449399499961146,
+    "step_time_p95_s": 2.8227871639999647,
+    "tokens_per_s_median": 5806.682730546225,
+    "peak_allocated_bytes": 88056278528,
+    "peak_reserved_bytes": 96844382208,
+    "alloc_retries": 1
+  },
+  "prediction_error": 0.0002059541046153246,
+  "mfu": 0.31388444368331925,
+  "hfu": 0.41120609379672074
+}

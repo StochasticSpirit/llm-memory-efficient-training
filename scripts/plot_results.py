@@ -368,6 +368,36 @@ def t5_fit_1p7b():
     save(fig, "14_t5_1.7B")
 
 
+def m5_boundary():
+    m5 = ROOT / "2026-12-02_m5"
+    rows = [("Baseline", None, 2, M2 / "Qwen3-4B_s1024_b2"), ("T4", "T4", 4, None), ("LoRA", "LoRA", 4, None),
+            ("T1", "T1", 4, None), ("T2", "T2", 16, None), ("T1+T2", "T1T2", 16, None),
+            ("T2+T4", "T2T4", 32, "x"), ("LoRA+T1+T2", "LoRAT1T2", 32, "x"), ("T1+T2+T4", "T1T2T4", 32, "x")]
+    fig, ax = plt.subplots(figsize=(10, 4.6))
+    for i, (label, tag, batch, where) in enumerate(rows):
+        if where is None:
+            run = m5 / "m5_boundary" / f"4B_s1024_b{batch}_{tag}_r1"
+        elif where == "x":
+            run = m5 / "m5_expandable" / f"4B_s1024_b{batch}_{tag}"
+        else:
+            run = where
+        s = load(run)[0]
+        color = "#c3c2b7" if label == "Baseline" else ("#eda100" if where == "x" else "#2a78d6")
+        ax.barh(i, batch, height=0.62, color=color, edgecolor="#fcfcfb", lw=2)
+        tps = s["measured"]["tokens_per_s_median"]
+        ax.text(batch + 0.4, i, f"{batch} × 1024 tokens   {s['measured']['peak_allocated_bytes'] / GIB:.1f} GiB   {tps:,.0f} tokens/s",
+                va="center", fontsize=9)
+    ax.set_yticks(range(len(rows)), [r[0] for r in rows])
+    ax.invert_yaxis()
+    ax.grid(axis="y", visible=False)
+    ax.set(xlabel="Largest batch that fits (rows of 1024 tokens)", xlim=(0, 56))
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in ("#c3c2b7", "#2a78d6", "#eda100")]
+    fig.legend(handles, ["baseline (1 Dec)", "default allocator", "needs expandable segments"], loc="lower center", ncols=3,
+               bbox_to_anchor=(0.5, -0.05), fontsize=9)
+    ax.set_title("Qwen3-4B on one RTX PRO 6000 (94.97 GiB): the largest batch for each technique", loc="left", fontsize=11)
+    save(fig, "16_m5_boundary")
+
+
 def main():
     baseline_memory()
     bars(lambda s: s["measured"]["peak_allocated_bytes"] / GIB, "Peak memory (GiB)", "GiB", "2_peak_memory", "{:.1f}")
@@ -386,6 +416,7 @@ def main():
     t5_memory()
     t5_speed()
     t5_fit_1p7b()
+    m5_boundary()
     print(*sorted(p.name for p in OUT.glob("*.png")), sep="\n")
     return 0
 
