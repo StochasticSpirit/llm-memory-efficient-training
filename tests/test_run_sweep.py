@@ -167,3 +167,32 @@ def test_memory_run_list():
         assert (f"s{p['seq_len']}", f"b{p['micro_batch']}") == (seq, batch)
         assert (p.get("precision") == "bf16-autocast") == ("T1" in technique)
         assert bool(p.get("grad_ckpt")) == ("T2" in technique)
+
+
+def test_line_of_a_run_shows_peak_prediction_and_speed():
+    ok = {"status": "ok", "prediction_error": -0.0012, "measured": {
+        "peak_allocated_bytes": 3 * 2**30, "step_time_median_s": 0.1234, "tokens_per_s_median": 8157.4}}
+    line = rs.describe("T1_r1", ok)
+    for part in ("T1_r1", "ok", "3.00 GiB", "-0.12%", "123.4 ms", "8157 tokens/s"):
+        assert part in line
+    assert "oom backward" in rs.describe("x", {"status": "oom", "phase": "backward", "error": "e", "measured": {}})
+    assert rs.describe("x", {"status": "skipped_after_oom"}).endswith("skipped_after_oom")
+    assert "crash" in rs.describe("x", {"status": "crash", "error": "exit code 9"})
+
+
+@pytest.mark.parametrize("name, count", [("m4_parity", 15), ("m4_memory", 19)])
+def test_m4_lists_are_valid_configs(tmp_path, name, count):
+    from membudget.train import check_implemented, load_config
+
+    sweep = yaml.safe_load((ROOT / "configs" / f"{name}.yaml").read_text())
+    points = rs.expand(sweep)
+    assert len(points) == len({p["name"] for p in points}) == count
+    for point in points:
+        cmd = rs.command(sweep, point, tmp_path)
+        cfg = load_config(ROOT / sweep["base"], cmd[cmd.index("--config") + 2:])
+        check_implemented(cfg)
+        technique = point["name"].split("_")[0 if name == "m4_parity" else 3]
+        assert ("T1" in technique) == (cfg["precision"] == "bf16-autocast")
+        assert ("T2" in technique) == cfg["grad_ckpt"]
+        assert ("T3" in technique) == (cfg["grad_accum"] > 1)
+        assert ("T4" in technique) == (cfg["optimizer"] == "adamw8bit")

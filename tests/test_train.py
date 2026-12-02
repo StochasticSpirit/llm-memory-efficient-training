@@ -59,8 +59,7 @@ def test_value_types():
         train.load_config(None, ["micro_batch"])
 
 
-@pytest.mark.parametrize("change", [{"grad_accum": 2},
-                                    {"optimizer": "adamw8bit"}, {"lora_rank": 8}, {"parallel": "ddp"}])
+@pytest.mark.parametrize("change", [{"lora_rank": 8}, {"parallel": "ddp"}])
 def test_techniques_are_not_implemented_yet(tiny_cfg, change):
     with pytest.raises(NotImplementedError):
         train.run({**tiny_cfg, **change})
@@ -140,7 +139,7 @@ def test_checkpoint_that_does_not_tie_is_refused(tiny_cfg, tmp_path):
     assert "parameters" in s["error"]
 
 
-@pytest.mark.parametrize("key", ["max_steps", "seq_len", "micro_batch"])
+@pytest.mark.parametrize("key", ["max_steps", "seq_len", "micro_batch", "grad_accum"])
 @pytest.mark.parametrize("value", [0, -4])
 def test_sizes_below_one_are_refused(key, value):
     with pytest.raises(ValueError):
@@ -288,7 +287,7 @@ def test_t1_matmuls_run_in_bf16_and_weights_stay_fp32(tiny_cfg):
     run, x = started({**tiny_cfg, "precision": "bf16-autocast"})
     matrix = (64, 192)
     assert (torch.bfloat16, matrix) in saved_dtypes(run, x) or (torch.bfloat16, matrix[::-1]) in saved_dtypes(run, x)
-    loss, *_ = run.train_step(x)
+    loss, *_ = run.train_step([x])
     assert {p.dtype for p in run.model.parameters()} == {torch.float32}
     assert {v.dtype for s in run.opt.state.values() for k, v in s.items() if k != "step"} == {torch.float32}
 
@@ -327,7 +326,7 @@ def test_t2_runs_each_layer_two_times(tiny_cfg, monkeypatch, ckpt, calls):
     mlp, count = run.model.model.layers[0].mlp, []
     original = mlp.forward
     mlp.forward = lambda h: (count.append(1), original(h))[1]
-    run.train_step(x)
+    run.train_step([x])
     assert len(count) == calls
 
 
@@ -369,3 +368,106 @@ def test_mfu_uses_the_peak_of_the_math_mode_and_hfu_counts_recompute(tiny_cfg, m
     assert b["hfu"] / b["mfu"] == pytest.approx(1 + 2 * b["shape"]["n_params"] / b["flops_per_token"])
     _, c = train.run({**tiny_cfg, "run_name": "c", "allow_tf32": True})
     assert "mfu" not in c
+
+
+def records_of(s):
+    return [json.loads(line) for line in (Path(s["run_dir"]) / "metrics.jsonl").read_text().splitlines()]
+
+
+@pytest.mark.parametrize("ckpt", [False, True])
+def test_t3_equals_one_large_batch(tiny_cfg, ckpt):
+    runs = []
+    for name, micro, accum in (("a", 4, 1), ("b", 1, 4), ("c", 2, 2)):
+        cfg = {**tiny_cfg, "run_name": name, "micro_batch": micro, "grad_accum": accum, "max_steps": 16, "grad_ckpt": ckpt}
+        code, s = train.run(cfg)
+        assert code == train.EXIT_OK, s.get("traceback")
+        runs.append(records_of(s))
+    for other in runs[1:]:
+        for x, y in zip(runs[0], other):
+            assert x["tokens"] == y["tokens"] == 4 * 64
+            assert x["loss"] == pytest.approx(y["loss"], rel=1e-5)
+            assert x["grad_norm"] == pytest.approx(y["grad_norm"], rel=1e-4)
+
+
+def test_t3_uses_the_rows_of_the_large_batch(tiny_cfg):
+    from membudget.data import batches, load_blocks
+
+    blocks = load_blocks(tiny_cfg["data_path"], 64)
+    large, small = batches(blocks, 4, 0), batches(blocks, 1, 0)
+    for _ in range(16):
+        one = sorted(map(tuple, next(large)[1].tolist()))
+        four = sorted(tuple(next(small)[1][0].tolist()) for _ in range(4))
+        assert one == four
+
+
+def test_t3_steps_the_optimizer_one_time(tiny_cfg, monkeypatch):
+    run = train.Run({**tiny_cfg, "grad_accum": 3, "max_steps": 2})
+    calls, original = [], torch.optim.AdamW.step
+    monkeypatch.setattr(torch.optim.AdamW, "step", lambda self, *a: (calls.append(1), original(self, *a))[1])
+    run.execute()
+    assert len(calls) == 2
+
+
+def test_peak_of_a_repeated_phase_is_the_largest(tiny_cfg, monkeypatch):
+    run = train.Run({**tiny_cfg, "grad_accum": 3, "max_steps": 1})
+    peaks = iter([0, 50, 20, 90, 30, 70, 10, 5, 5, 0])
+
+    def fake(device):
+        p = next(peaks)
+        return {"allocated": 1, "peak_allocated": p, "reserved": 2, "peak_reserved": p + 1, "alloc_retries": 0}
+
+    monkeypatch.setattr(train, "memory_stats", fake)
+    run.execute()
+    assert run.records[0]["phase_peak_allocated"] == {"forward": 90, "backward": 30, "clip": 5, "optimizer_step": 5}
+    assert run.records[0]["mem"]["peak_allocated"] == 90
+
+
+def test_error_in_the_second_micro_batch_records_the_phase(tiny_cfg, monkeypatch):
+    run, calls, original = train.Run({**tiny_cfg, "grad_accum": 2}), [], torch.Tensor.backward
+
+    def second_fails(self, *a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise torch.OutOfMemoryError("out of memory")
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(torch.Tensor, "backward", second_fails)
+    code, s = run.execute()
+    assert (code, s["phase"], s["step"]) == (train.EXIT_OOM, "backward", 0)
+
+
+def test_t4_builds_the_8bit_optimizer_with_the_same_settings(tiny_cfg, monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+    fake = SimpleNamespace(optim=SimpleNamespace(AdamW8bit=lambda params, **k: seen.append((len(list(params)), k))))
+    monkeypatch.setitem(sys.modules, "bitsandbytes", fake)
+    model = train.build_model(tiny_cfg, train.build_model_config(tiny_cfg))
+    train.build_optimizer({**tiny_cfg, "optimizer": "adamw8bit"}, model)
+    opt = train.build_optimizer(tiny_cfg, model)
+    assert seen[0][0] == len(list(model.parameters()))
+    for key in ("lr", "betas", "eps", "weight_decay"):
+        assert seen[0][1][key] == opt.defaults[key]
+    assert opt.defaults["fused"] and opt.defaults["betas"] == (0.9, 0.999)
+
+
+@pytest.mark.parametrize("bad", ["optimizer=adam8", "optimizer=adamw-foreach"])
+def test_unknown_optimizer_is_refused(bad):
+    with pytest.raises(ValueError):
+        train.load_config(None, [bad])
+
+
+@pytest.mark.parametrize("key", ["nvtx", "gpu_samples", "profile", "mem_snapshot"])
+def test_each_tool_marks_the_run_as_instrumented(tiny_cfg, key):
+    run = train.Run({**tiny_cfg, key: True})
+    assert run.summary["instrumented"] is True
+
+
+def test_nvtx_names_each_phase(tiny_cfg, monkeypatch):
+    from contextlib import nullcontext
+
+    names = []
+    monkeypatch.setattr(torch.cuda.nvtx, "range", lambda n: (names.append(n), nullcontext())[1])
+    run = train.Run({**tiny_cfg, "nvtx": True, "max_steps": 1, "grad_accum": 2})
+    run.execute()
+    assert names == ["forward", "backward", "forward", "backward", "clip", "optimizer_step"]

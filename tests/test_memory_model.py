@@ -81,7 +81,7 @@ def test_foreach_adamw_adds_temporary():
 
 
 def test_8bit_adamw_phase_b():
-    assert mm.predict(shape_06(), "fp32", "adamw8bit").phase_b == 10 * N_06
+    assert mm.predict(shape_06(), "fp32", "adamw8bit").phase_b == 8 * N_06 + mm.state_bytes(shape_06(), "adamw8bit")
 
 
 def test_phase_c_adds_two_embedding_gradients_when_tied():
@@ -203,13 +203,14 @@ def test_cuda_terms_by_phase():
 
 def test_activations_only_for_the_validated_configuration():
     assert mm.is_validated("fp32", "adamw", False)
-    assert not mm.is_validated("bf16-autocast", "adamw", False)
-    assert not mm.is_validated("fp32", "adamw", True)
-    with pytest.raises(NotImplementedError):
-        mm.predict(shape_06(), optimizer="adamw8bit", cuda=True)
+    assert mm.is_validated("bf16-autocast", "adamw", False)
+    assert mm.is_validated("fp32", "adamw", True)
+    assert not mm.is_validated("bf16-autocast", "adamw", True)
+    assert not mm.is_validated("fp32", "adamw8bit", False)
+    assert not mm.is_validated("fp32", "adamw", False, 4)
 
 
-def measured_forward_backward(cfg, tokens, bf16, ckpt):
+def measured_forward_backward(cfg, tokens, bf16, ckpt, accum=1):
     torch.manual_seed(0)
     model = AutoModelForCausalLM.from_config(cfg, dtype=torch.float32, attn_implementation="sdpa").train()
     if ckpt:
@@ -218,9 +219,11 @@ def measured_forward_backward(cfg, tokens, bf16, ckpt):
     for measured in (False, True):
         model.zero_grad(set_to_none=True)
         with profile(activities=[ProfilerActivity.CPU], profile_memory=True) if measured else nullcontext() as prof:
-            with torch.autocast("cpu", dtype=torch.bfloat16, enabled=bf16):
-                loss = model(input_ids=x, labels=x, use_cache=False).loss
-            loss.backward()
+            for _ in range(accum):
+                with torch.autocast("cpu", dtype=torch.bfloat16, enabled=bf16):
+                    loss = model(input_ids=x, labels=x, use_cache=False).loss / accum
+                loss.backward()
+                del loss
     live = peak = 0
     events = [e for e in prof.profiler.kineto_results.events() if e.name() == "[memory]"]
     for e in sorted(events, key=lambda e: e.start_ns()):
@@ -239,7 +242,7 @@ def test_t1_t2_peak_against_measured_step(vocab, h, i, L, tokens, bf16, ckpt):
     cfg = qwen3_config(h=h, i=i, L=L, a=4, vocab=vocab, kv=2, head_dim=32)
     shape = mm.shape_from_config(cfg)
     p = mm.predict(shape, "bf16-autocast" if bf16 else "fp32", "adamw", tokens, grad_ckpt=ckpt)
-    peak = max(p.phase_a, p.phase_c, p.phase_d) - p.between_steps
+    peak = max(p.phase_a, p.phase_c, p.phase_d, p.phase_f) - p.between_steps
     assert measured_forward_backward(cfg, tokens, bf16, ckpt) == pytest.approx(peak, rel=0.05)
 
 
@@ -268,3 +271,42 @@ def test_memory_outside_the_layers(h, i, a, g, d, bf16, factor):
     layer = shape.activation_bytes_per_token_layer_bf16 if bf16 else shape.activation_bytes_per_token_layer
     logits = 128 * 4
     assert per_token - layer - logits == factor * h + 12
+
+
+@pytest.mark.parametrize("bf16", [False, True])
+@pytest.mark.parametrize("vocab, h, i, L, tokens", [(4_000, 512, 2048, 4, 1024), (6_000, 512, 2048, 6, 1024),
+                                                    (5_000, 384, 1536, 4, 1280), (3_000, 512, 1536, 3, 1536),
+                                                    (4_000, 640, 1280, 4, 768)])
+def test_recompute_and_forward_peak_with_a_large_embedding(vocab, h, i, L, tokens, bf16):
+    cfg = qwen3_config(h=h, i=i, L=L, a=4, vocab=vocab, kv=2, head_dim=32)
+    p = mm.predict(mm.shape_from_config(cfg), "bf16-autocast" if bf16 else "fp32", tokens=tokens, grad_ckpt=True)
+    measured = measured_forward_backward(cfg, tokens, bf16, True)
+    assert measured == pytest.approx(p.peak - p.between_steps, rel=0.03)
+
+
+@pytest.mark.parametrize("bf16", [False, True])
+@pytest.mark.parametrize("ckpt", [False, True])
+@pytest.mark.parametrize("vocab, h, i, L, tokens", [(32_000, 128, 384, 6, 4), (20_000, 128, 384, 4, 256),
+                                                    (4_000, 512, 2048, 4, 1024), (20_000, 320, 640, 3, 1536)])
+def test_t3_peak_against_measured_step(vocab, h, i, L, tokens, ckpt, bf16):
+    cfg = qwen3_config(h=h, i=i, L=L, a=4, vocab=vocab, kv=2, head_dim=32)
+    shape = mm.shape_from_config(cfg)
+    p = mm.predict(shape, "bf16-autocast" if bf16 else "fp32", tokens=tokens, grad_ckpt=ckpt, grad_accum=2)
+    assert measured_forward_backward(cfg, tokens, bf16, ckpt, 2) == pytest.approx(p.peak - p.between_steps, rel=0.03)
+
+
+def test_8bit_state_by_hand():
+    s = shape_06()
+    small = 28 * (2 * 1024 + 2 * 128) + 1024
+    assert (s.small_params, s.matrix_params, s.n_tensors) == (small, N_06 - small, 310)
+    assert mm.state_bytes(s, "adamw8bit") == 2 * (N_06 - small) + 8 * ((N_06 - small) // 256) + 8 * small + 2048 * 310
+    assert mm.state_bytes(s, "adamw") == 8 * N_06
+
+
+def test_number_of_tensors_is_the_number_in_the_model():
+    cfg = qwen3_config(h=64, i=128, L=3, a=4, vocab=1000, kv=2, head_dim=16)
+    with torch.device("meta"):
+        model = AutoModelForCausalLM.from_config(cfg)
+    shape = mm.shape_from_config(cfg)
+    assert shape.n_tensors == len(list(model.parameters()))
+    assert shape.matrix_params == sum(p.numel() for p in model.parameters() if p.dim() == 2)

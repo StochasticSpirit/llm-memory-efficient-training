@@ -1,0 +1,10 @@
+name: m4_parity
+base: configs/baseline_fp32.yaml
+common: {max_steps: 40, measure_from: 10}
+repeats: 3
+runs:
+  - {name: baseline}
+  - {name: T4, optimizer: adamw8bit}
+  - {name: T1T2T4, precision: bf16-autocast, grad_ckpt: true, optimizer: adamw8bit}
+  - {name: baseline4, micro_batch: 4}
+  - {name: T3, micro_batch: 1, grad_accum: 4}

@@ -1,6 +1,7 @@
 import contextlib
 import json
 import pickle
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 
@@ -45,6 +46,28 @@ def torch_profiler(enabled, out_dir):
 
 def phase_range(enabled, name):
     return record_function(f"phase_{name}") if enabled else contextlib.nullcontext()
+
+
+def nvtx_range(enabled, name):
+    return torch.cuda.nvtx.range(name) if enabled else contextlib.nullcontext()
+
+
+SAMPLE_FIELDS = "timestamp,utilization.gpu,utilization.memory,power.draw,memory.used,clocks.sm"
+
+
+@contextlib.contextmanager
+def gpu_sampler(enabled, out_dir, interval_ms=100):
+    if not enabled:
+        yield
+        return
+    args = ["nvidia-smi", f"--query-gpu={SAMPLE_FIELDS}", "--format=csv,nounits", f"--loop-ms={interval_ms}"]
+    with (Path(out_dir) / "gpu_samples.csv").open("w") as f:
+        process = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT)
+        try:
+            yield
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
 
 
 def site(frames):

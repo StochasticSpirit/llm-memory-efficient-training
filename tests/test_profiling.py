@@ -171,3 +171,20 @@ def test_matmul_error_shows_the_precision():
 def test_env_check_on_the_mac(capsys):
     assert ec.main() == 1
     assert "no CUDA device" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_gpu_sampler_always_stops(tmp_path, monkeypatch, fail):
+    log = []
+    monkeypatch.setattr(profiling.subprocess, "Popen", lambda args, **k: (log.append(args[0]), SimpleNamespace(
+        terminate=lambda: log.append("stop"), wait=lambda timeout: log.append("wait")))[1])
+    try:
+        with profiling.gpu_sampler(True, tmp_path):
+            if fail:
+                raise RuntimeError
+    except RuntimeError:
+        assert fail
+    assert log == ["nvidia-smi", "stop", "wait"]
+    with profiling.gpu_sampler(False, tmp_path):
+        pass
+    assert len(log) == 3

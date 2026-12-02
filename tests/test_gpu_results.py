@@ -26,3 +26,17 @@ def test_prediction_against_gpu(run):
     if s["status"] == "ok":
         assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.0005)
         assert s["mem_after_first_step"]["allocated"] == pytest.approx(p.between_steps, rel=0.001)
+
+
+M3 = ROOT.parent / "2026-12-02_m3"
+M3_RUNS = sorted(p.parent for p in [*M3.glob("m3_memory/*/summary.json"), *M3.glob("m3_parity/*_r1/summary.json")])
+
+
+@pytest.mark.parametrize("run", [r for r in M3_RUNS if "eager" not in r.name], ids=lambda r: r.name)
+def test_t1_t2_prediction_against_gpu(run):
+    import yaml
+
+    s, cfg = json.loads((run / "summary.json").read_text()), yaml.safe_load((run / "config.yaml").read_text())
+    p = mm.predict(mm.ModelShape(**s["shape"]), cfg["precision"], tokens=cfg["micro_batch"] * cfg["seq_len"], cuda=True,
+                   grad_ckpt=cfg["grad_ckpt"])
+    assert s["measured"]["peak_allocated_bytes"] == pytest.approx(p.peak, rel=0.003)

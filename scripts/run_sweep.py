@@ -73,6 +73,21 @@ def write_rows(rows, path):
         writer.writerows(rows)
 
 
+def describe(name, summary):
+    m, text = summary.get("measured") or {}, f"{name:28s} {summary['status']}"
+    if summary["status"] != "ok":
+        return f"{text} {summary.get('phase') or ''} {(summary.get('error') or '')[:80]}".rstrip()
+    parts = []
+    if m.get("peak_allocated_bytes"):
+        parts.append(f"peak {m['peak_allocated_bytes'] / 2**30:6.2f} GiB")
+    if summary.get("prediction_error") is not None:
+        parts.append(f"prediction {100 * summary['prediction_error']:+5.2f}%")
+    if m.get("step_time_median_s"):
+        parts.append(f"step {1e3 * m['step_time_median_s']:7.1f} ms")
+        parts.append(f"{m['tokens_per_s_median']:8.0f} tokens/s")
+    return " | ".join([text, *parts])
+
+
 def run_sweep(sweep, out_dir, max_minutes, max_point_minutes=20, run_one=run_point):
     out_dir.mkdir(parents=True, exist_ok=True)
     start, rows, oom, failures = time.monotonic(), [], set(), 0
@@ -94,7 +109,7 @@ def run_sweep(sweep, out_dir, max_minutes, max_point_minutes=20, run_one=run_poi
             oom.add(line)
         rows.append(to_row(point, summary))
         write_rows(rows, out_dir / "results.csv")
-        print(point["name"], summary["status"], summary.get("phase", ""), flush=True)
+        print(describe(point["name"], summary), flush=True)
         if failures == 2:
             print("two failures with no successful run between them: stop")
             return rows, False

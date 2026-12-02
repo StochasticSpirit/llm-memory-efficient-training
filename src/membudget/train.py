@@ -5,7 +5,7 @@ import random
 import sys
 import time
 import traceback
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +16,7 @@ from membudget import env
 from membudget import memory_model as mm
 from membudget.data import batches, load_blocks, read_meta
 from membudget.metrics import JsonlLogger, Timer, flops_per_token, memory_stats, reset_peak, summarize
-from membudget.profiling import MIN_STEPS, memory_snapshot, phase_range, torch_profiler
+from membudget.profiling import MIN_STEPS, gpu_sampler, memory_snapshot, nvtx_range, phase_range, torch_profiler
 
 EXIT_OK, EXIT_ERROR, EXIT_OOM = 0, 1, 3
 PHASES = ("forward", "backward", "clip", "optimizer_step")
@@ -39,6 +39,8 @@ DEFAULTS = {
     "run_name": None,
     "profile": False,
     "mem_snapshot": False,
+    "nvtx": False,
+    "gpu_samples": False,
     "precision": "fp32",
     "grad_ckpt": False,
     "grad_accum": 1,
@@ -47,9 +49,10 @@ DEFAULTS = {
     "lora_rank": 0,
     "parallel": "none",
 }
-AT_LEAST_ONE = ("max_steps", "seq_len", "micro_batch")
+AT_LEAST_ONE = ("max_steps", "seq_len", "micro_batch", "grad_accum")
 PRECISIONS = ("fp32", "bf16-autocast")
-NOT_YET = {"grad_accum": 1, "optimizer": "adamw", "lora_rank": 0, "parallel": "none"}
+OPTIMIZERS = ("adamw", "adamw8bit")
+NOT_YET = {"lora_rank": 0, "parallel": "none"}
 
 
 def check_value(key, value):
@@ -67,6 +70,8 @@ def check_value(key, value):
         raise TypeError(f"{key}={value!r} must be {type(default).__name__}")
     if key == "precision" and value not in PRECISIONS:
         raise ValueError(f"precision={value} must be one of {PRECISIONS}")
+    if key == "optimizer" and value not in OPTIMIZERS:
+        raise ValueError(f"optimizer={value} must be one of {OPTIMIZERS}")
     if key in AT_LEAST_ONE and value < 1:
         raise ValueError(f"{key}={value} must be at least 1")
     return value
@@ -122,6 +127,21 @@ def make_run_dir(cfg):
     return out
 
 
+def build_optimizer(cfg, model):
+    kwargs = {"lr": cfg["lr"], "weight_decay": cfg["weight_decay"], "betas": (0.9, 0.999), "eps": 1e-8}
+    if cfg["optimizer"] == "adamw8bit":
+        import bitsandbytes
+
+        return bitsandbytes.optim.AdamW8bit(model.parameters(), **kwargs)
+    return torch.optim.AdamW(model.parameters(), fused=True, **kwargs)
+
+
+def larger_peaks(old, new):
+    if old is None or new["peak_allocated"] is None:
+        return new
+    return {**new, **{k: max(old[k], new[k]) for k in ("peak_allocated", "peak_reserved")}}
+
+
 def merge_peaks(phase_mem):
     merged = dict(list(phase_mem.values())[-1])
     if merged["peak_allocated"] is not None:
@@ -143,7 +163,7 @@ class Run:
         self.out = make_run_dir(cfg)
         self.logger = JsonlLogger(self.out / "metrics.jsonl")
         self.summary = {"status": None, "run_dir": str(self.out), "prediction_has_activations": cfg["attn_implementation"] == "sdpa"}
-        self.summary["instrumented"] = cfg["profile"] or cfg["mem_snapshot"]
+        self.summary["instrumented"] = cfg["profile"] or cfg["mem_snapshot"] or cfg["nvtx"] or cfg["gpu_samples"]
 
     def setup(self):
         cfg, summary = self.cfg, self.summary
@@ -164,8 +184,8 @@ class Run:
         summary["git_commit"], summary["git_dirty"] = info["git_commit"], info["git_dirty"]
         tokens = cfg["micro_batch"] * cfg["seq_len"] if summary["prediction_has_activations"] else 0
         cuda, ckpt = self.device.type == "cuda", cfg["grad_ckpt"]
-        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt)
-        summary["prediction_validated"] = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt)
+        prediction = mm.predict(shape, cfg["precision"], cfg["optimizer"], tokens, cuda, ckpt, cfg["grad_accum"])
+        summary["prediction_validated"] = mm.is_validated(cfg["precision"], cfg["optimizer"], ckpt, cfg["grad_accum"])
         summary["prediction_bytes"] = prediction.as_dict()
         summary["flops_per_token"] = flops_per_token(
             shape.n_params, shape.n_layers, shape.n_heads, shape.head_dim, cfg["seq_len"]
@@ -192,50 +212,58 @@ class Run:
         summary["mem_after_load"] = memory_stats(self.device)
 
         self.phase = "optimizer_init"
-        self.opt = torch.optim.AdamW(
-            self.model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"], fused=True
-        )
+        self.opt = build_optimizer(cfg, self.model)
 
     def autocast(self):
         on = self.cfg["precision"] == "bf16-autocast"
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=on)
 
-    def train_step(self, x):
-        phase_mem, phase_time, profiled = {}, {}, self.cfg["profile"]
+    @contextmanager
+    def in_phase(self, name):
+        self.phase, profiled = name, self.cfg["profile"]
+        timer = Timer(self.device) if profiled else nullcontext()
+        with timer, phase_range(profiled, name), nvtx_range(self.cfg["nvtx"], name):
+            yield
+        if profiled:
+            self.phase_time[name] = self.phase_time.get(name, 0.0) + timer.seconds
+        self.phase_mem[name] = larger_peaks(self.phase_mem.get(name), memory_stats(self.device))
+        reset_peak(self.device)
+
+    def train_step(self, micro_batches):
+        self.phase_mem, self.phase_time, losses, k = {}, {}, [], len(micro_batches)
         reset_peak(self.device)
         with Timer(self.device) as t:
-            for self.phase in PHASES:
-                with Timer(self.device) if profiled else nullcontext() as phase_timer, phase_range(profiled, self.phase):
-                    if self.phase == "forward":
-                        with self.autocast():
-                            loss = self.model(input_ids=x, labels=x, use_cache=False).loss
-                    elif self.phase == "backward":
-                        loss.backward()
-                    elif self.phase == "clip":
-                        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg["max_grad_norm"])
-                    else:
-                        self.opt.step()
-                        self.opt.zero_grad(set_to_none=True)
-                if profiled:
-                    phase_time[self.phase] = phase_timer.seconds
-                phase_mem[self.phase] = memory_stats(self.device)
-                reset_peak(self.device)
+            for x in micro_batches:
+                with self.in_phase("forward"), self.autocast():
+                    loss = self.model(input_ids=x, labels=x, use_cache=False).loss / k
+                with self.in_phase("backward"):
+                    loss.backward()
+                losses.append(loss.detach())
+                del loss
+            with self.in_phase("clip"):
+                norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg["max_grad_norm"])
+            with self.in_phase("optimizer_step"):
+                self.opt.step()
+                self.opt.zero_grad(set_to_none=True)
         self.phase = "log"
-        return loss.item(), norm.item(), t.seconds, phase_mem, phase_time
+        return sum(x.item() for x in losses), norm.item(), t.seconds, self.phase_mem, self.phase_time
 
     def loop(self, prof=None):
         for self.step in range(self.cfg["max_steps"]):
-            epoch, x = next(self.batches)
-            x = x.to(self.device)
-            loss, norm, seconds, phase_mem, phase_time = self.train_step(x)
+            epoch, micro_batches = None, []
+            for _ in range(self.cfg["grad_accum"]):
+                epoch, x = next(self.batches)
+                micro_batches.append(x.to(self.device))
+            loss, norm, seconds, phase_mem, phase_time = self.train_step(micro_batches)
+            tokens = sum(x.numel() for x in micro_batches)
             record = {
                 "step": self.step,
                 "epoch": epoch,
                 "loss": loss,
                 "grad_norm": norm,
                 "step_time_s": seconds,
-                "tokens": x.numel(),
-                "tokens_per_s": x.numel() / seconds,
+                "tokens": tokens,
+                "tokens_per_s": tokens / seconds,
                 "mem": merge_peaks(phase_mem),
                 "phase_peak_allocated": {k: m["peak_allocated"] for k, m in phase_mem.items()},
             }
@@ -270,7 +298,8 @@ class Run:
         try:
             with memory_snapshot(self.cfg["mem_snapshot"] and self.device.type == "cuda", self.out):
                 self.setup()
-                with torch_profiler(self.cfg["profile"], self.out / "profile") as prof:
+                samples = self.cfg["gpu_samples"] and self.device.type == "cuda"
+                with torch_profiler(self.cfg["profile"], self.out / "profile") as prof, gpu_sampler(samples, self.out):
                     self.loop(prof)
             self.summary["status"], code = "ok", EXIT_OK
         except Exception as e:
