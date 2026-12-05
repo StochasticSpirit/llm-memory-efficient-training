@@ -1,3 +1,10 @@
+"""Check a GPU machine before a GPU session.
+
+The script prints the environment and a list of problems: no CUDA, no bf16,
+a GPU that is not in ``PEAK_TFLOPS``, no bitsandbytes, uncommitted changes or
+too little free disk.
+"""
+
 import json
 import shutil
 import sys
@@ -11,6 +18,16 @@ MIN_FREE_GB = 20
 
 
 def find_problems(info, free_gb, nsys):
+    """Return the problems and notes for an environment.
+
+    Args:
+        info: The dict from ``membudget.env.collect``.
+        free_gb: Free disk space in GB.
+        nsys: The path of ``nsys``, or ``None``.
+
+    Returns:
+        A tuple ``(problems, notes)`` of text lists.
+    """
     problems, notes = [], []
     if not info["cuda_available"]:
         problems.append("no CUDA device")
@@ -32,6 +49,7 @@ def find_problems(info, free_gb, nsys):
 
 
 def matmul_error(device):
+    """Return the relative error of a 1024 x 1024 matmul in fp32 and bf16, against fp64."""
     a = torch.randn(1024, 1024, device=device)
     exact = a.double() @ a.double()
     return {
@@ -41,6 +59,11 @@ def matmul_error(device):
 
 
 def main():
+    """Print the environment and the problems.
+
+    Returns:
+        0 if there are no problems, else 1.
+    """
     info = env.collect()
     print(json.dumps(info, indent=2))
     problems, notes = find_problems(info, shutil.disk_usage(Path.home()).free / 1e9, shutil.which("nsys"))

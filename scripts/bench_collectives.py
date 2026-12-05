@@ -1,3 +1,10 @@
+"""Measure the speed of the NCCL collectives between the GPUs.
+
+Run it with ``torchrun --standalone --nproc_per_node=2 scripts/bench_collectives.py``.
+It times all_reduce, all_gather and reduce_scatter from 1 MiB to 256 MiB, writes
+a CSV file and fits ``time = alpha + bytes * beta`` for each collective.
+"""
+
 import argparse
 import csv
 import os
@@ -13,6 +20,7 @@ FACTOR = {"all_reduce": lambda p: 2 * (p - 1) / p, "all_gather": lambda p: (p - 
 
 
 def run(op, numel, device, world):
+    """Return a function that runs one collective on a tensor of ``numel`` fp32 values."""
     if op == "all_reduce":
         x = torch.ones(numel, device=device)
         return lambda: dist.all_reduce(x)
@@ -24,6 +32,15 @@ def run(op, numel, device, world):
 
 
 def measure(op, size_bytes, device, world, repeats):
+    """Return the mean time of one collective, after three warm-up calls.
+
+    Args:
+        op: ``all_reduce``, ``all_gather`` or ``reduce_scatter``.
+        size_bytes: Size of the full tensor.
+        device: The device of this rank.
+        world: The number of ranks.
+        repeats: Number of timed calls.
+    """
     call = run(op, size_bytes // 4, device, world)
     for _ in range(3):
         call()
@@ -39,6 +56,11 @@ def measure(op, size_bytes, device, world, repeats):
 
 
 def fit(rows):
+    """Fit ``time = alpha + bytes * beta`` by least squares.
+
+    Returns:
+        A tuple ``(alpha, beta)``: the latency in seconds and the seconds per byte.
+    """
     xs, ys = [r["bytes"] for r in rows], [r["seconds"] for r in rows]
     n, mx, my = len(xs), sum(xs) / len(xs), sum(ys) / len(ys)
     beta = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
@@ -46,6 +68,7 @@ def fit(rows):
 
 
 def main(argv=None):
+    """Run the benchmark, write the CSV file on rank 0 and print the fit of each collective."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="runs/collectives.csv")
     ap.add_argument("--ops", default="all_reduce,all_gather,reduce_scatter")

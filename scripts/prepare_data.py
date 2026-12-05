@@ -1,3 +1,10 @@
+r"""Make the GSM8K token stream for the training runs.
+
+Each example becomes ``Question: ...\nAnswer: ...`` plus the end-of-sequence
+token. All examples go into one stream of ``uint32`` token IDs. The script also
+writes a ``.json`` file with the counts and the SHA-256 of the stream.
+"""
+
 import argparse
 import hashlib
 import json
@@ -7,6 +14,7 @@ import numpy as np
 
 
 def main():
+    """Tokenize the dataset and write the stream and its metadata."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--tokenizer", default="Qwen/Qwen3-0.6B")
     ap.add_argument("--dataset", default="openai/gsm8k")

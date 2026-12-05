@@ -1,3 +1,5 @@
+"""Write a small random token stream for the CPU tests."""
+
 import argparse
 from pathlib import Path
 
@@ -5,6 +7,7 @@ import numpy as np
 
 
 def main():
+    """Write ``--n-tokens`` random token IDs below ``--vocab`` to ``--out``."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--vocab", type=int, default=512)
     ap.add_argument("--n-tokens", type=int, default=64 * 256)

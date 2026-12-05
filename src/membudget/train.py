@@ -1,3 +1,14 @@
+"""Run one training job and record its memory, speed and loss.
+
+Run it from the command line with a config file and ``key=value`` overrides::
+
+    python -m membudget.train --config configs/baseline_fp32.yaml micro_batch=4
+
+The run writes four files to ``out_dir/run_name``: ``config.yaml``, ``env.json``,
+``metrics.jsonl`` (one record per step) and ``summary.json``. An out-of-memory
+error is a result: the run stops, records the phase and exits with code 3.
+"""
+
 import argparse
 import json
 import math
@@ -60,6 +71,20 @@ NOT_YET = {}
 
 
 def check_value(key, value):
+    """Check one config value and convert it to the type of its default.
+
+    Args:
+        key: The config key.
+        value: The value from the file or the command line.
+
+    Returns:
+        The checked value.
+
+    Raises:
+        KeyError: If the key is not in ``DEFAULTS``.
+        TypeError: If the value has the wrong type.
+        ValueError: If the value is not permitted.
+    """
     if key not in DEFAULTS:
         raise KeyError(f"unknown config key: {key}")
     default = DEFAULTS[key]
@@ -86,6 +111,15 @@ def check_value(key, value):
 
 
 def load_config(path=None, overrides=()):
+    """Load a config file, apply the overrides and fill in the defaults.
+
+    Args:
+        path: Path of a YAML config file, or ``None``.
+        overrides: Items such as ``"micro_batch=4"``. Each value is read as YAML.
+
+    Returns:
+        The full config as a dict.
+    """
     values = dict(yaml.safe_load(Path(path).read_text()) or {}) if path else {}
     for item in overrides:
         key, sep, raw = item.partition("=")
@@ -96,6 +130,11 @@ def load_config(path=None, overrides=()):
 
 
 def check_implemented(cfg):
+    """Stop a config that asks for a combination that the code does not support.
+
+    Raises:
+        NotImplementedError: For example, for 8-bit AdamW or LoRA with a parallel mode.
+    """
     todo = [f"{k}={cfg[k]}" for k, only in NOT_YET.items() if cfg[k] != only]
     if cfg["parallel"] != "none":
         todo += [f"{k} with parallel" for k in ("profile", "mem_snapshot", "lora_rank") if cfg[k]]
@@ -105,12 +144,18 @@ def check_implemented(cfg):
 
 
 def pick_device(name):
+    """Return the device for ``name``. ``"auto"`` gives CUDA if it is available, else CPU."""
     if name == "auto":
         name = "cuda" if torch.cuda.is_available() else "cpu"
     return torch.device(name)
 
 
 def build_model_config(cfg):
+    """Return the model config from ``init_from_config`` (for tests) or from ``model_name``.
+
+    Raises:
+        ValueError: If both keys are empty.
+    """
     from transformers import AutoConfig
 
     if cfg["init_from_config"] is not None:
@@ -122,6 +167,7 @@ def build_model_config(cfg):
 
 
 def build_model(cfg, model_config):
+    """Build the model in fp32: random weights from a config, or pretrained weights from the Hub."""
     from transformers import AutoModelForCausalLM
 
     kwargs = {"dtype": torch.float32, "attn_implementation": cfg["attn_implementation"]}
@@ -131,6 +177,13 @@ def build_model(cfg, model_config):
 
 
 def make_run_dir(cfg):
+    """Make the run directory and return its path.
+
+    The name is ``run_name``, or a name from the model, sequence, batch and time.
+
+    Raises:
+        FileExistsError: If the directory exists. A run never writes over an old run.
+    """
     model = (cfg["model_name"] or "random-init").split("/")[-1]
     auto = f"{model}_s{cfg['seq_len']}_b{cfg['micro_batch']}_{time.strftime('%Y%m%d-%H%M%S')}"
     out = Path(cfg["out_dir"]) / (cfg["run_name"] or auto)
@@ -139,6 +192,11 @@ def make_run_dir(cfg):
 
 
 def build_optimizer(cfg, model):
+    """Make the optimizer for the trainable parameters.
+
+    8-bit AdamW comes from bitsandbytes. AdamW (and ZeRO-1) comes from
+    ``membudget.parallel.optimizer``. All use betas ``(0.9, 0.999)`` and eps ``1e-8``.
+    """
     kwargs = {"lr": cfg["lr"], "weight_decay": cfg["weight_decay"], "betas": (0.9, 0.999), "eps": 1e-8}
     if cfg["optimizer"] == "adamw8bit":
         import bitsandbytes
@@ -148,12 +206,14 @@ def build_optimizer(cfg, model):
 
 
 def larger_peaks(old, new):
+    """Return the new memory counters, with the larger of the old and new peak values."""
     if old is None or new["peak_allocated"] is None:
         return new
     return {**new, **{k: max(old[k], new[k]) for k in ("peak_allocated", "peak_reserved")}}
 
 
 def merge_peaks(phase_mem):
+    """Merge the memory counters of several phases (or ranks) into one record with the largest peaks."""
     merged = dict(list(phase_mem.values())[-1])
     if merged["peak_allocated"] is not None:
         for key in ("peak_allocated", "peak_reserved"):
@@ -162,10 +222,16 @@ def merge_peaks(phase_mem):
 
 
 def is_oom(error):
+    """Return ``True`` if an error is a CUDA out-of-memory error."""
     return isinstance(error, torch.OutOfMemoryError) or "out of memory" in str(error).lower()
 
 
 class Run:
+    """One training run: setup, the step loop and the summary.
+
+    Args:
+        cfg: The full config from ``load_config``.
+    """
     def __init__(self, cfg):
         self.cfg = cfg
         self.rank, self.world, device = parallel.setup(cfg)
@@ -179,6 +245,10 @@ class Run:
         self.summary["world_size"], self.summary["parallel"] = self.world, cfg["parallel"]
 
     def setup(self):
+        """Prepare the run: write the config, seed, predict the memory, load the data, the model and the optimizer.
+
+        The memory prediction is written to the summary before the model is loaded.
+        """
         cfg, summary = self.cfg, self.summary
         info = env.collect()
         if self.rank == 0:
@@ -240,11 +310,21 @@ class Run:
         self.opt = build_optimizer(cfg, self.model)
 
     def autocast(self):
+        """Return the bf16 autocast context if ``precision`` is ``bf16-autocast``, else a disabled context."""
         on = self.cfg["precision"] == "bf16-autocast"
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=on)
 
     @contextmanager
     def in_phase(self, name):
+        """Run a block as one named phase of the step.
+
+        The phase name is kept for the OOM record. The peak memory of the phase is
+        recorded, and the counter is reset for the next phase. With ``profile`` or
+        ``nvtx``, the phase also gets a named range and a time.
+
+        Args:
+            name: ``forward``, ``backward``, ``clip`` or ``optimizer_step``.
+        """
         self.phase, profiled = name, self.cfg["profile"]
         timer = Timer(self.device) if profiled else nullcontext()
         with timer, phase_range(profiled, name), nvtx_range(self.cfg["nvtx"], name):
@@ -255,6 +335,19 @@ class Run:
         reset_peak(self.device)
 
     def train_step(self, micro_batches):
+        """Run one optimizer step over one or more micro-batches.
+
+        The loss of each micro-batch is divided by the number of micro-batches, so the
+        summed gradient is the mean. The gradients are clipped and the optimizer steps
+        once.
+
+        Args:
+            micro_batches: The token tensors of this rank for this step.
+
+        Returns:
+            A tuple ``(loss, grad_norm, seconds, phase_mem, phase_time)``. The loss is
+            the mean over the ranks, and the time is the maximum over the ranks.
+        """
         self.phase_mem, self.phase_time, losses, k = {}, {}, [], len(micro_batches)
         reset_peak(self.device)
         with Timer(self.device) as t:
@@ -277,6 +370,11 @@ class Run:
         return loss, parallel.local(norm).item(), parallel.maximum(t.seconds), self.phase_mem, self.phase_time
 
     def loop(self, prof=None):
+        """Run all steps and log one record per step.
+
+        Raises:
+            FloatingPointError: If the loss or the gradient norm is not finite.
+        """
         for self.step in range(self.cfg["max_steps"]):
             epoch, micro_batches = None, []
             for _ in range(self.cfg["grad_accum"]):
@@ -313,6 +411,7 @@ class Run:
         self.phase = "done"
 
     def finish(self):
+        """Summarize the run, compute the prediction error and the MFU, and write ``summary.json`` on rank 0."""
         summary = self.summary
         summary["phase"], summary["step"] = self.phase, self.step
         summary["measured"] = summarize(self.records, self.cfg["measure_from"])
@@ -328,6 +427,12 @@ class Run:
             (self.out / "summary.json").write_text(json.dumps(summary, indent=2))
 
     def execute(self):
+        """Run the setup and the loop, and always write the summary.
+
+        Returns:
+            A tuple ``(exit_code, summary)``. The code is 0 for ok, 3 for out of memory
+            and 1 for any other error.
+        """
         code = EXIT_ERROR
         try:
             with memory_snapshot(self.cfg["mem_snapshot"] and self.device.type == "cuda", self.out):
@@ -352,6 +457,15 @@ class Run:
 
 
 def run(cfg):
+    """Check a config and run it.
+
+    Returns:
+        A tuple ``(exit_code, summary)``.
+
+    Raises:
+        NotImplementedError: If the config asks for an unsupported combination.
+        ValueError: If ``profile`` is on with too few steps.
+    """
     check_implemented(cfg)
     if cfg["profile"] and cfg["max_steps"] < MIN_STEPS:
         raise ValueError(f"profile=true needs max_steps of at least {MIN_STEPS}")
@@ -359,6 +473,11 @@ def run(cfg):
 
 
 def main(argv=None):
+    """Read the command line, run the job and print a short summary on rank 0.
+
+    Returns:
+        The exit code of the run.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--config")
     ap.add_argument("overrides", nargs="*", help="key=value")

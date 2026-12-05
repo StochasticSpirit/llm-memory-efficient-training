@@ -1,3 +1,11 @@
+"""Tools that show where the time and the memory of a step go.
+
+* ``torch_profiler``: a Chrome trace and a kernel table for a few steps.
+* ``nvtx_range`` and ``phase_range``: named ranges for Nsight Systems and the profiler.
+* ``gpu_sampler``: GPU use, power and memory from ``nvidia-smi`` every 100 ms.
+* ``memory_snapshot``: every allocation of the run, and a report of the blocks at the peak.
+"""
+
 import contextlib
 import json
 import pickle
@@ -14,6 +22,14 @@ TRACE = "trace.pt.trace.json"
 
 
 def kernel_table(trace_path):
+    """Sum the time of each GPU kernel in a Chrome trace.
+
+    Args:
+        trace_path: Path of the trace JSON file.
+
+    Returns:
+        A list of dicts with ``name``, ``count`` and ``total_us``, the longest first.
+    """
     table = defaultdict(lambda: {"count": 0, "total_us": 0.0})
     for event in json.loads(Path(trace_path).read_text())["traceEvents"]:
         if event.get("cat") == "kernel":
@@ -24,6 +40,18 @@ def kernel_table(trace_path):
 
 @contextlib.contextmanager
 def torch_profiler(enabled, out_dir):
+    """Profile a few steps with the PyTorch profiler, if ``enabled``.
+
+    The schedule skips one step, warms up for one step and records three steps.
+    At the end it writes the trace, an operator table and a kernel table to ``out_dir``.
+
+    Args:
+        enabled: ``False`` to do nothing.
+        out_dir: Directory for the output files.
+
+    Yields:
+        The profiler, or ``None``. Call ``prof.step()`` after each training step.
+    """
     if not enabled:
         yield None
         return
@@ -45,10 +73,12 @@ def torch_profiler(enabled, out_dir):
 
 
 def phase_range(enabled, name):
+    """Return a profiler range named ``phase_<name>`` if ``enabled``, else an empty context."""
     return record_function(f"phase_{name}") if enabled else contextlib.nullcontext()
 
 
 def nvtx_range(enabled, name):
+    """Return an NVTX range for Nsight Systems if ``enabled``, else an empty context."""
     return torch.cuda.nvtx.range(name) if enabled else contextlib.nullcontext()
 
 
@@ -57,6 +87,15 @@ SAMPLE_FIELDS = "timestamp,utilization.gpu,utilization.memory,power.draw,memory.
 
 @contextlib.contextmanager
 def gpu_sampler(enabled, out_dir, interval_ms=100):
+    """Sample the GPU with ``nvidia-smi`` every ``interval_ms`` while the block runs.
+
+    The samples go to ``gpu_samples.csv`` in ``out_dir``.
+
+    Args:
+        enabled: ``False`` to do nothing.
+        out_dir: Directory for the CSV file.
+        interval_ms: Time between two samples.
+    """
     if not enabled:
         yield
         return
@@ -71,6 +110,14 @@ def gpu_sampler(enabled, out_dir, interval_ms=100):
 
 
 def site(frames):
+    """Return the first code line of a stack that is in ``transformers`` or ``membudget``.
+
+    Args:
+        frames: The stack frames of one allocation from a memory snapshot.
+
+    Returns:
+        A short ``file:line function`` text, or ``"unknown"``.
+    """
     for frame in frames:
         if "transformers" in frame["filename"] or "membudget" in frame["filename"]:
             return f"{Path(frame['filename']).name}:{frame['line']} {frame['name']}"
@@ -78,6 +125,15 @@ def site(frames):
 
 
 def blocks_at_peak(events):
+    """Replay the allocation events and find the blocks that are alive at the peak.
+
+    Args:
+        events: The device trace of a memory snapshot.
+
+    Returns:
+        A tuple ``(peak_bytes, blocks)``. ``blocks`` are the allocation events that
+        are alive at the first moment of the peak.
+    """
     live, total, peak, at_peak = {}, 0, 0, {}
     for event in events:
         if event["action"] == "alloc":
@@ -95,6 +151,15 @@ def blocks_at_peak(events):
 
 
 def peak_report(events, rows=40):
+    """Group the blocks at the peak by code line.
+
+    Args:
+        events: The device trace of a memory snapshot.
+        rows: The number of rows to keep in each list.
+
+    Returns:
+        A dict with the peak bytes, the bytes for each code line and the largest blocks.
+    """
     peak, blocks = blocks_at_peak(events)
     sites = defaultdict(lambda: {"bytes": 0, "blocks": 0, "largest": 0})
     for block in blocks:
@@ -113,6 +178,15 @@ def peak_report(events, rows=40):
 
 @contextlib.contextmanager
 def memory_snapshot(enabled, out_dir):
+    """Record all CUDA allocations while the block runs, if ``enabled``.
+
+    At the end it writes ``memory_snapshot.pickle`` (for pytorch.org/memory_viz)
+    and ``memory_peak.json`` (from ``peak_report``) to ``out_dir``.
+
+    Args:
+        enabled: ``False`` to do nothing.
+        out_dir: Directory for the output files.
+    """
     if not enabled:
         yield
         return

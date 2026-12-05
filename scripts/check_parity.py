@@ -1,3 +1,16 @@
+"""Check that a memory technique does not change the training (the parity gate).
+
+Usage::
+
+    python scripts/check_parity.py runs/baseline_r1 runs/T2_r1 T2
+
+The script compares a reference run and a technique run of 40 steps. The runs
+must differ only in the keys of the technique. Then it checks the step 0 loss,
+the step 0 gradient norm and the mean per-step loss difference of steps 10 to 39
+against the limits in ``configs/parity.yaml``. With ``NOISE``, it measures the
+difference between two runs of the same config.
+"""
+
 import argparse
 import json
 import sys
@@ -19,6 +32,7 @@ IGNORED = {"run_name", "out_dir"}
 
 
 def load(run_dir):
+    """Read the config, summary and per-step records of a run directory."""
     run_dir = Path(run_dir)
     return {
         "config": yaml.safe_load((run_dir / "config.yaml").read_text()),
@@ -28,12 +42,19 @@ def load(run_dir):
 
 
 def group_of(techniques, rules):
+    """Return the limit group of the techniques. A combination always uses the precision group."""
     if len(techniques) > 1:
         return "precision"
     return next(g for g, members in rules["groups"].items() if techniques[0] in members)
 
 
 def invalid_reasons(ref, run, techniques, rules):
+    """Return the reasons why two runs cannot be compared, or an empty list.
+
+    The runs must use the same code, data, device, seed and number of steps. Their
+    configs may differ only in the keys of the techniques. Each step must use the
+    same number of rows (``micro_batch * grad_accum * world_size``).
+    """
     allowed = set().union(*(KEYS[t] for t in techniques))
     a, b = ref["config"], run["config"]
     different = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)} - IGNORED
@@ -60,14 +81,22 @@ def invalid_reasons(ref, run, techniques, rules):
 
 
 def rows_of_step(r):
+    """Return the number of rows in one optimizer step over all GPUs."""
     return r["config"]["micro_batch"] * r["config"]["grad_accum"] * (r["summary"].get("world_size") or 1)
 
 
 def percent(new, old):
+    """Return the absolute difference of two values in percent of the old value."""
     return 100 * abs(new / old - 1)
 
 
 def compare(ref, run, techniques, rules):
+    """Compare a technique run with its reference run.
+
+    Returns:
+        A dict with ``result`` (``pass``, ``fail`` or ``invalid``), the measured
+        percentages, the limits and the failed checks or the reasons.
+    """
     reasons = invalid_reasons(ref, run, techniques, rules)
     if reasons:
         return {"result": "invalid", "reasons": reasons}
@@ -84,6 +113,11 @@ def compare(ref, run, techniques, rules):
 
 
 def main(argv=None):
+    """Read the command line, compare the two runs and print the result as JSON.
+
+    Returns:
+        0 for ``pass`` or ``noise``, 1 for ``fail`` or ``invalid``.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("reference")
     ap.add_argument("run")
@@ -101,6 +135,12 @@ def main(argv=None):
 
 
 def noise(ref, run, rules):
+    """Measure the loss difference between two runs of the same config.
+
+    Returns:
+        A dict with the maximum and mean per-step difference in percent, or the
+        reasons why the runs cannot be compared.
+    """
     reasons = [r for r in invalid_reasons(ref, run, ["T1"], rules) if r != "the configs do not differ in T1"]
     if ref["config"]["precision"] != run["config"]["precision"]:
         reasons.append("config key precision differs")

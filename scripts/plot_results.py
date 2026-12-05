@@ -1,3 +1,8 @@
+"""Make the charts of the report from the files in ``results/``.
+
+Run it with ``python scripts/plot_results.py``. The PNG files go to ``results/plots/``.
+"""
+
 import json
 import sys
 from pathlib import Path
@@ -22,17 +27,20 @@ plt.rcParams.update({"font.size": 11, "axes.edgecolor": "#c3c2b7", "axes.labelco
 
 
 def load(run):
+    """Return the summary and the per-step records of a run directory."""
     records = [json.loads(line) for line in (run / "metrics.jsonl").read_text().splitlines()]
     return json.loads((run / "summary.json").read_text()), records
 
 
 def save(fig, name):
+    """Save a figure as a PNG file in ``results/plots/`` and close it."""
     OUT.mkdir(exist_ok=True)
     fig.savefig(OUT / f"{name}.png", dpi=200, bbox_inches="tight")
     plt.close(fig)
 
 
 def baseline_memory():
+    """Chart 1: the peak of the fp32 baseline against the tokens of a step, for each model."""
     fig, ax = plt.subplots(figsize=(8, 4.5))
     for model, color, marker in (("0.6B", "#2a78d6", "o"), ("1.7B", "#eb6834", "s"), ("4B", "#1baf7a", "^")):
         points = {}
@@ -55,6 +63,7 @@ def baseline_memory():
 
 
 def memory_runs():
+    """Return the summaries of the mixed precision and checkpointing runs, with their baseline runs."""
     out = {}
     for run in (M3 / "m3_memory").glob("*_r1"):
         model, _, batch, technique, _ = run.name.split("_")
@@ -67,6 +76,15 @@ def memory_runs():
 
 
 def bars(value, title, unit, name, fmt):
+    """Draw one bar chart for each model with one bar for each technique.
+
+    Args:
+        value: A function that returns the value from a summary.
+        title: The chart title.
+        unit: The y-axis label.
+        name: The file name.
+        fmt: The format of the value labels.
+    """
     runs = memory_runs()
     points = [("0.6B", 16), ("1.7B", 8), ("4B", 2)]
     fig, axes = plt.subplots(1, 3, figsize=(11, 4), sharey=False)
@@ -85,6 +103,7 @@ def bars(value, title, unit, name, fmt):
 
 
 def blind():
+    """Chart 4: the error of the blind predictions for mixed precision and checkpointing."""
     runs = memory_runs()
     fig, ax = plt.subplots(figsize=(8, 4.2))
     for technique in ("T1", "T2", "T1+T2"):
@@ -104,6 +123,7 @@ def blind():
 
 
 def kind(name):
+    """Return the group of a GPU kernel from its name: matmul, attention, loss, optimizer or other."""
     name = name.lower()
     for word, label in (("flash", "Attention"), ("attention", "Attention"), ("fmha", "Attention"), ("gemm", "Matmul"), ("cutlass", "Matmul"),
                         ("multi_tensor", "Optimizer and clip"), ("softmax", "Loss"), ("nll", "Loss")):
@@ -113,6 +133,7 @@ def kind(name):
 
 
 def kernels():
+    """Chart 5: the GPU kernel time of one step for each group of kernels."""
     order = {"Matmul": "#2a78d6", "Attention": "#eb6834", "Elementwise, norm, copy": "#1baf7a",
              "Optimizer and clip": "#eda100", "Loss": "#e87ba4"}
     fig, ax = plt.subplots(figsize=(9, 3.4))
@@ -138,6 +159,7 @@ def kernels():
 
 
 def loss_curves():
+    """Chart 6: the loss curves of each technique and their difference from the baseline."""
     fig, axes = plt.subplots(2, 1, figsize=(8, 5.6), sharex=True, height_ratios=(3, 2))
     curves = {t: [r["loss"] for r in load(M3 / "m3_parity" / f"{n}_r1")[1]]
               for t, n in (("Baseline", "baseline"), ("T1", "T1"), ("T2", "T2"), ("T1+T2", "T1T2"))}
@@ -157,6 +179,7 @@ def loss_curves():
 
 
 def snapshot():
+    """Chart 7: the memory at the peak, grouped by code line, from the memory snapshot."""
     names = {"train.py:217 train_step": "Adam m and v (and other step tensors)", "modeling_utils.py:3710 to": "Weights",
              "unknown": "No Python line (backward, C++)", "modeling_qwen3.py:81 forward": "MLP (modeling_qwen3.py:81)",
              "loss_utils.py:40 fixed_cross_entropy": "Loss (loss_utils.py:40)",
@@ -178,6 +201,7 @@ def snapshot():
 
 
 def all_runs():
+    """Return the summaries of all single-GPU technique runs, with their baseline runs."""
     runs = memory_runs()
     for folder in ("m4_memory", "m4_lora"):
         for run in (M4 / folder).glob("*_r1"):
@@ -190,6 +214,15 @@ def all_runs():
 
 
 def all_bars(value, title, unit, name, fmt):
+    """Draw one bar chart for each model with one bar for each of the seven configurations.
+
+    Args:
+        value: A function that returns the value from a summary.
+        title: The chart title.
+        unit: The y-axis label.
+        name: The file name.
+        fmt: The format of the value labels.
+    """
     runs = all_runs()
     fig, axes = plt.subplots(1, 3, figsize=(13, 4.4))
     for ax, (model, batch) in zip(axes, [("0.6B", 16), ("1.7B", 8), ("4B", 2)]):
@@ -208,6 +241,7 @@ def all_bars(value, title, unit, name, fmt):
 
 
 def blind_all():
+    """Chart 10: the error of all single-GPU blind predictions, with the failed points marked."""
     import csv
 
     def error(s):
@@ -250,6 +284,7 @@ def blind_all():
 
 
 def samples():
+    """Chart 11: GPU power and memory over time for fp32 and bf16."""
     import csv
     from datetime import datetime
 
@@ -274,6 +309,7 @@ L4 = 22.03
 
 
 def t5_prediction(run):
+    """Return the summary of a two-GPU run and its prediction from the current rules."""
     import yaml
 
     from membudget import memory_model as mm, parallel
@@ -283,6 +319,7 @@ def t5_prediction(run):
 
 
 def t5_memory():
+    """Chart 12: the memory of each GPU for DDP and ZeRO, in parts, with the measured peak."""
     fig, ax = plt.subplots(figsize=(9, 4.6))
     for i, (label, mode) in enumerate(T5.items()):
         s, p = t5_prediction(M6 / f"par_{mode}_r1_r1")
@@ -309,6 +346,7 @@ def t5_memory():
 
 
 def t5_speed():
+    """Chart 13: the speed of two GPUs against one GPU, for a fixed batch and for a fixed batch per GPU."""
     import statistics
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.4), gridspec_kw={"width_ratios": [5, 3]})
@@ -342,6 +380,7 @@ def t5_speed():
 
 
 def t5_fit_1p7b():
+    """Chart 14: the predicted peak of Qwen3-1.7B for each method against the memory of the L4."""
     fig, ax = plt.subplots(figsize=(9, 4.4))
     modes = {"1 GPU": "p1", "DDP": "ddp", "ZeRO-1": "zero1", "ZeRO-2": "zero2", "ZeRO-3": "zero3"}
     for j, (precision, color) in enumerate((("fp32", "#2a78d6"), ("T1T2", "#eb6834"))):
@@ -369,6 +408,7 @@ def t5_fit_1p7b():
 
 
 def m5_boundary():
+    """Chart 16: the largest batch of Qwen3-4B on one GPU for each technique."""
     m5 = ROOT / "2026-12-02_m5"
     rows = [("Baseline", None, 2, M2 / "Qwen3-4B_s1024_b2"), ("T4", "T4", 4, None), ("LoRA", "LoRA", 4, None),
             ("T1", "T1", 4, None), ("T2", "T2", 16, None), ("T1+T2", "T1T2", 16, None),
@@ -399,6 +439,7 @@ def m5_boundary():
 
 
 def main():
+    """Make all charts and print the file names."""
     baseline_memory()
     bars(lambda s: s["measured"]["peak_allocated_bytes"] / GIB, "Peak memory (GiB)", "GiB", "2_peak_memory", "{:.1f}")
     bars(lambda s: s["measured"]["tokens_per_s_median"], "Throughput (tokens per second, median of one run)", "tokens/s",

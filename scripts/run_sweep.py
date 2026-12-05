@@ -1,3 +1,14 @@
+"""Run a list of training jobs one after the other, and collect the results.
+
+Usage::
+
+    python scripts/run_sweep.py configs/m4_memory.yaml --max-minutes 60
+
+Each job runs in its own process, so an out-of-memory error stops only that
+job. A job that finished before is not run again. After an OOM, the larger
+points of the same line are skipped. The results go to ``results.csv``.
+"""
+
 import argparse
 import csv
 import itertools
@@ -16,6 +27,14 @@ COLUMNS = ("name", "model_name", "seq_len", "micro_batch", "status", "phase", "s
 
 
 def expand(sweep):
+    """Expand a sweep file into a list of jobs.
+
+    ``grids`` give all combinations of their values, ordered by batch size.
+    ``runs`` give single jobs, with ``common`` keys and ``repeats`` copies.
+
+    Returns:
+        A list of dicts. Each has the config keys, a ``name`` and a ``line``.
+    """
     points = []
     for grid in sweep.get("grids", []):
         for values in itertools.product(*grid.values()):
@@ -33,6 +52,7 @@ def expand(sweep):
 
 
 def command(sweep, point, out_dir):
+    """Return the command line for one job. A job with ``nproc`` above 1 runs under ``torch.distributed.run``."""
     cmd = [sys.executable, "-m", "membudget.train", "--config", sweep["base"]]
     if point.get("nproc", 1) > 1:
         cmd[1:3] = ["-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={point['nproc']}", "-m", "membudget.train"]
@@ -41,6 +61,17 @@ def command(sweep, point, out_dir):
 
 
 def run_point(sweep, point, out_dir, timeout):
+    """Run one job and return its summary.
+
+    Args:
+        sweep: The sweep dict.
+        point: The job.
+        out_dir: The sweep directory.
+        timeout: The time limit in seconds.
+
+    Returns:
+        The summary from ``summary.json``, or a summary with status ``timeout`` or ``crash``.
+    """
     log = out_dir / f"{point['name']}.log"
     try:
         with log.open("w") as f:
@@ -54,6 +85,10 @@ def run_point(sweep, point, out_dir, timeout):
 
 
 def finished(run_dir):
+    """Return the summary of a job that finished before, or ``None``.
+
+    A directory from a job that did not finish is renamed, so the job can run again.
+    """
     path = run_dir / "summary.json"
     summary = json.loads(path.read_text()) if path.exists() else {}
     if summary.get("status") in ("ok", "oom"):
@@ -64,11 +99,13 @@ def finished(run_dir):
 
 
 def to_row(point, summary):
+    """Return one CSV row for a job from its summary."""
     merged = {**summary, **summary.get("measured", {}), **point}
     return {c: merged.get(c) for c in COLUMNS}
 
 
 def write_rows(rows, path):
+    """Write all rows to a CSV file."""
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, COLUMNS)
         writer.writeheader()
@@ -76,6 +113,7 @@ def write_rows(rows, path):
 
 
 def describe(name, summary):
+    """Return one line of text with the status, peak, prediction error, step time and throughput of a job."""
     m, text = summary.get("measured") or {}, f"{name:28s} {summary['status']}"
     if summary["status"] != "ok":
         return f"{text} {summary.get('phase') or ''} {(summary.get('error') or '')[:80]}".rstrip()
@@ -91,6 +129,19 @@ def describe(name, summary):
 
 
 def run_sweep(sweep, out_dir, max_minutes, max_point_minutes=20, run_one=run_point):
+    """Run all jobs of a sweep within a time limit.
+
+    Args:
+        sweep: The sweep dict.
+        out_dir: The sweep directory.
+        max_minutes: The time limit of the whole sweep.
+        max_point_minutes: The time limit of one job.
+        run_one: The function that runs one job (a test can replace it).
+
+    Returns:
+        A tuple ``(rows, complete)``. ``complete`` is ``False`` if a job crashed or
+        timed out, or if the sweep stopped after two failures.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     start, rows, oom, failures = time.monotonic(), [], set(), 0
     for point in expand(sweep):
@@ -119,6 +170,11 @@ def run_sweep(sweep, out_dir, max_minutes, max_point_minutes=20, run_one=run_poi
 
 
 def main(argv=None):
+    """Read the command line and run the sweep, or print the commands with ``--dry-run``.
+
+    Returns:
+        0 if all jobs finished, else 1.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("sweep")
     ap.add_argument("--out", default=None)

@@ -1,3 +1,13 @@
+"""Draw one training step of DDP and ZeRO-3 from the Nsight Systems traces.
+
+Export each trace to SQLite first::
+
+    nsys export --type sqlite --output nsys_ddp.sqlite nsys_ddp.nsys-rep
+
+Then run ``python scripts/plot_timeline.py nsys_ddp.sqlite nsys_zero3.sqlite``.
+The chart goes to ``results/plots/15_t5_timeline.png``.
+"""
+
 import argparse
 import sqlite3
 import sys
@@ -16,6 +26,15 @@ NCCL = "#6250d6"
 
 
 def one_step(db, step):
+    """Read the phase ranges and the kernels of one step of GPU 0 from a trace.
+
+    Args:
+        db: Path of the SQLite export.
+        step: The step number.
+
+    Returns:
+        A tuple ``(start, end, phases, kernels)``. The times are in nanoseconds.
+    """
     con = sqlite3.connect(db)
     pid = con.execute("select min(globalTid >> 24 & 16777215) from NVTX_EVENTS where text = 'forward'").fetchone()[0]
     ranges = con.execute("select text, start, end from NVTX_EVENTS where text in ('forward', 'backward', 'clip', "
@@ -30,6 +49,7 @@ def one_step(db, step):
 
 
 def union(intervals):
+    """Merge overlapping ``[start, end]`` intervals and return them in order."""
     out = []
     for start, end in sorted(intervals):
         if out and start <= out[-1][1]:
@@ -40,11 +60,18 @@ def union(intervals):
 
 
 def exposed(nccl, compute):
+    """Return the NCCL time that no compute kernel overlaps.
+
+    Args:
+        nccl: Merged intervals of the NCCL kernels.
+        compute: Merged intervals of the compute kernels.
+    """
     covered = sum(max(0, min(e, ce) - max(s, cs)) for s, e in nccl for cs, ce in compute)
     return sum(e - s for s, e in nccl) - covered
 
 
 def draw(ax, db, title, step):
+    """Draw the phases, the compute kernels and the NCCL kernels of one step on one axis."""
     t0, t1, phases, kernels = one_step(db, step)
     ms = lambda t: (t - t0) / 1e6  # noqa: E731
     lanes = {"Phase (CPU range)": 2, "Compute kernels": 1, "NCCL kernels": 0}
@@ -65,6 +92,7 @@ def draw(ax, db, title, step):
 
 
 def main(argv=None):
+    """Read the command line and draw the chart for DDP and ZeRO-3."""
     ap = argparse.ArgumentParser()
     ap.add_argument("ddp")
     ap.add_argument("zero3")
