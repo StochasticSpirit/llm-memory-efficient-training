@@ -259,6 +259,7 @@ results/           summaries of every GPU run, blind predictions, and charts
 | M4 | Accumulation, 8-bit AdamW and LoRA experiments |
 | M5 | The out-of-memory boundary of Qwen3-4B for each method |
 | M6 | The two-GPU experiments |
+| M7 | Charts, report and presentation |
 | M8 | The clean-clone reproduction |
 
 ## License
